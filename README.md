@@ -15,6 +15,45 @@ fifo-ghost rebuilds Nasdaq's full order book from raw TotalView-ITCH 5.0 message
 - **Research outputs** — exact PnL decomposition, queue-position markout valuation, latency sweeps, a 2×2 OFI ablation, and multi-day regime checks
 - **Tail-latency benchmarks** — p50 / p99 / p99.9 with `perf stat` counters for every optimization step
 
+## Building
+
+Requirements: CMake 3.24+, Ninja, a C++20 compiler (GCC 12+ or Clang 15+), and Python 3.11+ for the analysis code. GoogleTest and Google Benchmark are fetched automatically at configure time.
+
+| Preset | Use it for | Flags |
+|---|---|---|
+| `debug` | day-to-day development | `-O0 -g` |
+| `release` | benchmarks and full-day runs | `-O3 -march=native` (add `-DFIFO_GHOST_LTO=ON` for LTO) |
+| `asan` | correctness: memory errors + UB | AddressSanitizer + UndefinedBehaviorSanitizer |
+| `ubsan` | correctness: UB only | UndefinedBehaviorSanitizer |
+
+Correctness and speed are never measured in the same build: run tests under `asan`/`ubsan`, and benchmarks under `release` only.
+
+```sh
+cmake --preset debug && cmake --build --preset debug && ctest --preset debug
+# or, with the Makefile wrapper:
+make test                 # PRESET=debug by default
+make test PRESET=asan
+make bench                # release build + Google Benchmark
+make format format-check tidy
+make py-install py-test   # analysis env (polars, pandas, numpy, scipy, matplotlib)
+```
+
+Pass `-DFIFO_GHOST_WERROR=ON` to turn warnings (`-Wall -Wextra -Wpedantic` and more) into errors, as CI does.
+
+## Layout
+
+| Directory | Contents |
+|---|---|
+| `include/fifo_ghost/` | public C++ headers |
+| `src/` | library implementation |
+| `tests/` | GoogleTest unit/scenario tests; `tests/python/` holds pytest tests |
+| `bench/` | Google Benchmark micro/throughput benchmarks |
+| `tools/` | command-line replayers, validators, fixture writers |
+| `analysis/` | Python analysis package (`fifo_ghost_analysis`) |
+| `scripts/` | data download and helper scripts |
+| `configs/` | experiment and strategy configs |
+| `docs/` | design notes, optimization report, write-up |
+
 ## Research question
 
 How much do naive and Level-2-style fill models overstate the PnL of a market-making strategy relative to an exact, queue-aware simulation on order-level data; how does that gap depend on liquidity, latency, and market regime; and how much of the L2 gap can an empirical cancel-hazard model eliminate?

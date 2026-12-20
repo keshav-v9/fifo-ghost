@@ -1,0 +1,23 @@
+# Build trees
+/build/
+/out/
+compile_commands.json
+.cache/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Market data (never commit ITCH files)
+/data/
+*.itch
+*.itch.gz
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
