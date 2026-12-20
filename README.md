@@ -19,6 +19,20 @@ fifo-ghost rebuilds Nasdaq's full order book from raw TotalView-ITCH 5.0 message
 
 How much do naive and Level-2-style fill models overstate the PnL of a market-making strategy relative to an exact, queue-aware simulation on order-level data; how does that gap depend on liquidity, latency, and market regime; and how much of the L2 gap can an empirical cancel-hazard model eliminate?
 
-## Roadmap
+## Roadmap — ship by Jan 19, 2027
 
-Work is tracked as issues grouped into weekly milestones (Week 1 – Data & Parser → Week 8 – Write-up & Polish, plus stretch goals). Each issue lists prerequisites, a todo checklist, and a ready-to-use Codex / Claude Code prompt.
+| Phase | Dates | Issues | Done when |
+|---|---|---|---|
+| 1 – Data & Parser | Dec 20–22 | #1–#8 | Message counts verified on the full primary day |
+| 2 – Reference Book | Dec 23–25 | #9–#13 | Parser throughput measured; invariants pass a full day |
+| 3 – Optimization & Tail Latency | Dec 26–29 | #14–#20 | `perf stat` table with L1d/LLC misses and p50/p99/p99.9 |
+| 4 – Simulator Core | Dec 30–Jan 2 | #21–#26 | Queue-exact scenario tests all pass |
+| 5 – Fill Models | Jan 3–5 | #27–#31 | Hazard curve fitted; all 4 fill models run the same strategy |
+| 6 – Strategy & PnL | Jan 6–9 | #32–#36 | First headline cumulative PnL + decomposition chart |
+| 7 – Experiment Grid | Jan 10–14 | #37–#44 | Grid complete; markout vs. queue-position plot |
+| 8 – Write-up & Polish | Jan 15–19 | #45–#48 | Paper PDF, README, micro-replay |
+| Stretch | only if ahead | #49–#50 | MoldUDP64 wire-to-quote latency |
+
+**If behind schedule:** drop issues labeled `cut-if-behind` first (#19, #30, #43, #44, #46). The minimum shippable version is a verified parser + book with throughput, p99 latency and a `perf stat` table, plus a single-symbol (AAPL or SPY) naive-vs-queue-exact PnL chart.
+
+Each issue lists prerequisites, a todo checklist, and a ready-to-use Codex / Claude Code prompt.
