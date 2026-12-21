@@ -1,8 +1,7 @@
-# Build trees
-/build/
-/out/
-compile_commands.json
-.cache/
+# Bazel
+/bazel-*
+user.bazelrc
+MODULE.bazel.lock
 
 # Python
 __pycache__/

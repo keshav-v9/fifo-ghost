@@ -1,0 +1,14 @@
+use super::*;
+
+#[test]
+fn version_matches_constant() {
+    assert!(version() == VERSION);
+}
+
+#[test]
+fn version_matches_components() {
+    assert!(VERSION_MAJOR == 0);
+    assert!(VERSION_MINOR == 1);
+    assert!(VERSION_PATCH == 0);
+    assert!(VERSION == "0.1.0");
+}

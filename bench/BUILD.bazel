@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Smoke benchmark. o3 gives the optimized executable; benchmark only this build.
+# It is in the Rust dialect, so main is unconfined and may print.
+rattle_binary(
+    name = "version_bench",
+    o3 = True,
+    deps = [
+        "//:fifo_ghost",
+        "@rattle//library/std",
+    ],
+)

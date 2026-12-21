@@ -2,14 +2,14 @@
 
 **How much do ordinary backtests overstate market-making profits?**
 
-fifo-ghost rebuilds Nasdaq's full order book from raw TotalView-ITCH 5.0 messages in C++20, places a *ghost* order — a virtual market-maker quote — at its exact position in the real FIFO queue, and measures how much naive and Level-2 fill assumptions inflate backtested PnL, and why.
+fifo-ghost rebuilds Nasdaq's full order book from raw TotalView-ITCH 5.0 messages in Rattle, places a *ghost* order — a virtual market-maker quote — at its exact position in the real FIFO queue, and measures how much naive and Level-2 fill assumptions inflate backtested PnL, and why.
 
 > 📈 *Headline figure (cumulative intraday PnL: Naive vs. L2 vs. Hazard-L2 vs. Queue-Exact) lands here — see #48.*
 
 ## What's inside (planned)
 
-- **Zero-copy ITCH 5.0 parser** — `mmap` + template dispatch, no virtual calls
-- **Cache-aware order book** — flat hash map, sorted price vectors, 32-bit pooled orders, verified against a `std::` oracle
+- **ITCH 5.0 parser** — whole-file reads and generic dispatch, no dynamic calls
+- **Cache-aware order book** — flat hash map, sorted price vectors, 32-bit pooled orders, verified against a simple reference book
 - **Queue-aware simulator** with four fill models: naive touch, proportional L2, empirical cancel-hazard L2, and queue-exact (L3)
 - **Avellaneda-Stoikov market maker** with latency-modeled cancels and an optional Order Flow Imbalance signal
 - **Research outputs** — exact PnL decomposition, queue-position markout valuation, latency sweeps, a 2×2 OFI ablation, and multi-day regime checks
@@ -17,38 +17,39 @@ fifo-ghost rebuilds Nasdaq's full order book from raw TotalView-ITCH 5.0 message
 
 ## Building
 
-Requirements: CMake 3.24+, Ninja, a C++20 compiler (GCC 12+ or Clang 15+), and Python 3.11+ for the analysis code. GoogleTest and Google Benchmark are fetched automatically at configure time.
+The engine (parser, order book, simulator, fill models, benchmarks) is written in [Rattle](https://github.com/anthropics/rattle), a Rust-like language whose builds prove memory safety and any contracts down to the x86 executable. The analysis and charts are Python.
 
-| Preset | Use it for | Flags |
-|---|---|---|
-| `debug` | day-to-day development | `-O0 -g` |
-| `release` | benchmarks and full-day runs | `-O3 -march=native` (add `-DFIFO_GHOST_LTO=ON` for LTO) |
-| `asan` | correctness: memory errors + UB | AddressSanitizer + UndefinedBehaviorSanitizer |
-| `ubsan` | correctness: UB only | UndefinedBehaviorSanitizer |
-
-Correctness and speed are never measured in the same build: run tests under `asan`/`ubsan`, and benchmarks under `release` only.
+Requirements: x86-64 Linux with AVX2, 16 GiB of memory, [Bazelisk](https://bazel.build/install/bazelisk) as `bazel`, gcc, and Python 3.11+. Rattle has no package registry, so you need a local Rattle checkout with a built compiler:
 
 ```sh
-cmake --preset debug && cmake --build --preset debug && ctest --preset debug
-# or, with the Makefile wrapper:
-make test                 # PRESET=debug by default
-make test PRESET=asan
-make bench                # release build + Google Benchmark
-make format format-check tidy
+git clone https://github.com/anthropics/rattle ~/rattle
+(cd ~/rattle/antt && rustup target add x86_64-unknown-linux-musl)
+(cd ~/rattle/rattle && ./bootstrap.sh)   # one-time, 4-6 h; writes build/rattle
+cp user.bazelrc.example user.bazelrc    # then set the path to ~/rattle/rattle
+```
+
+Rattle's README asks for 32 GiB to bootstrap the compiler. The result is one static executable, so you can build it once on a bigger Linux machine and copy `rattle/build/rattle` over.
+
+```sh
+make build        # bazel build //...  proves every crate; fails on any open goal
+make dev          # fast loop: compile and list open proof goals
+make test         # bazel test //...   runs #[test] functions
+make bench        # optimized (o3) benchmark binaries only
+make format       # Rattle's formatter
 make py-install py-test   # analysis env (polars, pandas, numpy, scipy, matplotlib)
 ```
 
-Pass `-DFIFO_GHOST_WERROR=ON` to turn warnings (`-Wall -Wextra -Wpedantic` and more) into errors, as CI does.
+Correctness and speed are never measured in the same build: `make build`/`make test` prove and test, and benchmarks run only from `o3` binaries.
 
 ## Layout
 
-| Directory | Contents |
+| Path | Contents |
 |---|---|
-| `include/fifo_ghost/` | public C++ headers |
-| `src/` | library implementation |
-| `tests/` | GoogleTest unit/scenario tests; `tests/python/` holds pytest tests |
-| `bench/` | Google Benchmark micro/throughput benchmarks |
+| `src/` | the `fifo_ghost` engine crate (`lib.rt` is its root; `#[test]`s sit beside the code) |
+| `specs/`, `proofs/` | AnTT specifications and proofs for the crate (`.antt` files only) |
+| `bench/` | benchmark binaries (`rattle_binary`, `o3 = True`) |
 | `tools/` | command-line replayers, validators, fixture writers |
+| `tests/` | cross-crate scenario tests; `tests/python/` holds pytest tests |
 | `analysis/` | Python analysis package (`fifo_ghost_analysis`) |
 | `scripts/` | data download and helper scripts |
 | `configs/` | experiment and strategy configs |

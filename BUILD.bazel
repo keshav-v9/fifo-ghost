@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The engine: ITCH parser, order book, simulator and fill models.
+# Sources live in src/ (lib.rt is the root; keep only .rt files there). AnTT specs go in
+# specs/ and proofs in proofs/, which may hold only .antt files.
+rattle_library(
+    name = "fifo_ghost",
+    deps = ["@rattle//library/std"],
+)
+
+# Runs the #[test] functions in src/.
+rattle_test(
+    name = "fifo_ghost_test",
+    size = "small",
+    crate = ":fifo_ghost",
+)
