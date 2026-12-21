@@ -1,38 +1,32 @@
-# Thin wrapper around CMake presets and the Python tooling.
-# Usage: make [build|test|bench|format|format-check|tidy|py-install|py-test|clean] [PRESET=debug]
+# Thin wrapper around Bazel (Rattle engine) and the Python analysis tooling.
+# Usage: make [build|dev|test|bench|format|py-install|py-test|clean]
+# Needs user.bazelrc pointing at a Rattle checkout with a built compiler; see README.md.
 
-PRESET ?= debug
+BAZEL ?= bazel
 PYTHON ?= python3
-CXX_SOURCES = $(shell git ls-files --cached --others --exclude-standard '*.cpp' '*.hpp')
+RT_SOURCES = $(shell git ls-files --cached --others --exclude-standard '*.rt' | xargs -r realpath)
 
-.PHONY: all configure build test bench format format-check tidy py-install py-test clean
+.PHONY: all build dev test bench format py-install py-test clean
 
 all: test
 
-configure:
-	cmake --preset $(PRESET)
+# A full build proves every crate, tests included, and fails on any open goal.
+build:
+	$(BAZEL) build //...
 
-build: configure
-	cmake --build --preset $(PRESET)
+# Fast loop: compiles and lists open proof goals without a verdict.
+dev:
+	$(BAZEL) run //:fifo_ghost.dev
 
-test: build
-	ctest --preset $(PRESET)
+test:
+	$(BAZEL) test //...
 
 bench:
-	$(MAKE) build PRESET=release
-	./build/release/bench/fifo_ghost_bench
+	$(BAZEL) run //bench:version_bench
 
+# Rattle's formatter needs full paths.
 format:
-	clang-format -i $(CXX_SOURCES)
-
-format-check:
-	clang-format --dry-run --Werror $(CXX_SOURCES)
-
-# Uses the debug tree: sanitizer presets skip the benchmarks, so their
-# compile_commands.json has no entries for bench/.
-tidy:
-	cmake --preset debug
-	clang-tidy -p build/debug $(filter %.cpp,$(CXX_SOURCES))
+	test -n "$(RT_SOURCES)" && $(BAZEL) run @rattle//tools/format/cli:rattle_format -- $(RT_SOURCES)
 
 py-install:
 	$(PYTHON) -m pip install -e '.[dev]'
@@ -41,4 +35,4 @@ py-test:
 	$(PYTHON) -m pytest
 
 clean:
-	rm -rf build
+	$(BAZEL) clean

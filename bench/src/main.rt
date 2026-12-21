@@ -1,0 +1,21 @@
+#![dialect(Rust)]
+
+//! Smoke benchmark: proves the benchmark binary builds, links and runs.
+//! Later benchmarks (parser throughput, book latency) follow the same shape.
+
+use std::hint::black_box;
+use std::time::Instant;
+
+const ITERATIONS: u32 = 10_000_000;
+
+fn main() {
+    let start = Instant::now();
+    let mut total: usize = 0;
+    for _ in 0..ITERATIONS {
+        total = total.wrapping_add(black_box(fifo_ghost::version()).len());
+    }
+    let elapsed = start.elapsed();
+    let total_ns = elapsed.as_nanos();
+    let per_call_ps = total_ns * 1000 / u128::from(ITERATIONS);
+    println!("version: {ITERATIONS} calls in {total_ns} ns, {per_call_ps} ps/call (checksum {total})");
+}

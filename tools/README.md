@@ -1,3 +1,3 @@
 # tools
 
-Small C++ command-line programs: replayers, validators and fixture writers.
+Small Rattle command-line programs (`rattle_binary` targets): replayers, validators and fixture writers.
