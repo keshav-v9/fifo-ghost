@@ -39,6 +39,8 @@ make format       # Rattle's formatter
 make py-install py-test   # analysis env (polars, pandas, numpy, scipy, matplotlib)
 ```
 
+CI runs the proving build, the tests, the formatter and the Python checks on every pull request; [docs/ci.md](docs/ci.md) describes it and the pinned toolchain in `rattle.pin`.
+
 Correctness and speed are never measured in the same build: `make build`/`make test` prove and test, and benchmarks run only from `o3` binaries.
 
 ## Layout
