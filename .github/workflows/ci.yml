@@ -1,0 +1,80 @@
+# Correctness only. Shared runners are too noisy for performance numbers; see docs/ci.md.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  python:
+    name: Python (ruff, pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: make py-install
+      - run: ruff check
+      - run: make py-test
+
+  # Needs Rattle's source but not its compiler, so it is quick.
+  policy:
+    name: Proof policy (no unproved code or axioms)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/setup_rattle.sh --source-only "$RUNNER_TEMP/rattle"
+      - name: Check that the build files load
+        run: bazel build --nobuild //...
+      - run: scripts/check_proof_policy.sh
+
+  engine:
+    name: Engine (prove, test, format)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/setup_rattle.sh "$RUNNER_TEMP/rattle"
+
+      # One entry for each toolchain. It is mostly the proofs of Rattle's logic and standard library, which
+      # change only with the pin. Only main saves it, so no pull request can put results in another's cache.
+      - name: Restore Bazel's disk cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/bazel-disk
+          key: bazel-${{ runner.os }}-${{ hashFiles('rattle.pin', '.bazelversion', 'MODULE.bazel') }}
+      - run: echo "common --disk_cache=$HOME/.cache/bazel-disk" >> user.bazelrc
+
+      - name: Prove every crate
+        run: make build
+      - run: make test
+      - name: Check the formatting
+        run: |
+          make format
+          git diff --exit-code
+
+      - name: Save Bazel's disk cache
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/bazel-disk
+          key: ${{ steps.cache.outputs.cache-primary-key }}
