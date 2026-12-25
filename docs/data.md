@@ -17,7 +17,15 @@ Never commit data. `.gitignore` covers everything in `data/` except the manifest
 
 ## Disk space
 
-Budget 15-20 GB for each day: 3.7-5.6 GB for the `.gz`, plus the decompressed file at roughly three times that. The script checks the free space before it downloads. Once a day is done you can delete its `.gz`; the script won't download it again while the decompressed file is there.
+Budget 15-20 GB for each day, 47 GB for all three:
+
+| Date | `.gz` | Decompressed | Both |
+|---|---|---|---|
+| 2019-07-30 | 3.7 GB | 8.7 GB | 12.3 GB |
+| 2019-01-30 | 4.8 GB | 11.2 GB | 16.0 GB |
+| 2020-01-30 | 5.6 GB | 13.0 GB | 18.5 GB |
+
+The script checks the free space before it downloads. Once a day is done you can delete its `.gz`; the script won't download it again while the decompressed file is there.
 
 ## Why decompress once
 
@@ -38,8 +46,9 @@ To add a day, copy an entry in the manifest, choose its regime, take `filename` 
 ## What is verified
 
 1. The download's size against `compressed_bytes`.
-2. On the first download, the MD5 that Nasdaq publishes beside the file. A few days have none, and the script warns about those.
-3. gzip's own checksum while decompressing.
-4. The size and SHA-256 of both files against the manifest. The first download fills in the `null`s; commit them, so that every later download has to match.
+2. gzip's own checksum while decompressing.
+3. The size and SHA-256 of both files against the manifest. The first download fills in the `null`s; commit them, so that every later download has to match.
+
+Nasdaq's listing shows `.md5sum` files too, but the server answers 404 for them (checked on 2026-12-25), so nothing independent confirms the first download beyond its size and gzip's checksum.
 
 The decompressed file gets its final name only after all of that, so a file without `.part` at the end is complete. An interrupted download leaves a `.part` file, and running the script again resumes it. For a finished day the script checks only the size; to check the contents, compare `sha256sum` with `uncompressed_sha256`.
