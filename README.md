@@ -54,6 +54,7 @@ Correctness and speed are never measured in the same build: `make build`/`make t
 | `tests/` | cross-crate scenario tests; `tests/python/` holds pytest tests |
 | `analysis/` | Python analysis package (`fifo_ghost_analysis`) |
 | `scripts/` | data download and helper scripts |
+| `data/` | `manifest.yaml`, the list of sample days; downloads land here too but are never committed ([docs/data.md](docs/data.md)) |
 | `configs/` | experiment and strategy configs |
 | `docs/` | design notes, optimization report, write-up |
 

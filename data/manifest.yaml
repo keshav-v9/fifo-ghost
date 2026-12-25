@@ -1,0 +1,35 @@
+# Nasdaq TotalView-ITCH 5.0 sample days used by fifo-ghost. docs/data.md says why these days.
+#
+# scripts/fetch_itch.sh reads this file and fills in the null values the first time it downloads a day.
+# Commit what it fills in: later downloads are checked against it. The script edits lines, not YAML, so
+# keep one "key: value" per line and start every day with its date.
+days:
+  - date: 2019-07-30
+    filename: 07302019.NASDAQ_ITCH50.gz
+    regime: calm
+    primary: true
+    note: "First day of the July FOMC meeting, no announcement. S&P 500 -0.3%, VIX closed at 13.9."
+    compressed_bytes: 3662140094
+    compressed_sha256: null
+    uncompressed_bytes: null
+    uncompressed_sha256: null
+
+  - date: 2019-01-30
+    filename: 01302019.NASDAQ_ITCH50.gz
+    regime: volatile
+    primary: false
+    note: "FOMC statement at 14:00 ET. S&P 500 +1.55%, VIX fell from 19.3 to 17.7."
+    compressed_bytes: 4764426091
+    compressed_sha256: null
+    uncompressed_bytes: null
+    uncompressed_sha256: null
+
+  - date: 2020-01-30
+    filename: 01302020.NASDAQ_ITCH50.gz
+    regime: volatile
+    primary: false
+    note: "Coronavirus news. Stocks fell, then closed higher after WHO comments; VIX fell from 18.4 to 15.5."
+    compressed_bytes: 5597158940
+    compressed_sha256: null
+    uncompressed_bytes: null
+    uncompressed_sha256: null
