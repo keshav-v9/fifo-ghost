@@ -76,7 +76,7 @@ if [[ ! -e "$gz" ]]; then
     have=0
   fi
 
-  # ITCH files grow about threefold when decompressed.
+  # The sample days grow about 2.4 times when decompressed; allow for three.
   uncompressed_bytes=$(manifest_get uncompressed_bytes)
   need=$(( compressed_bytes - have + ${uncompressed_bytes:-compressed_bytes * 3} ))
   free=$(df --output=avail --block-size=1 "$data_dir" | tail -n 1)
@@ -89,27 +89,6 @@ if [[ ! -e "$gz" ]]; then
   fi
   size=$(size_of "$gz.part")
   (( size == compressed_bytes )) || die "$gz.part has $size bytes, not $compressed_bytes; run this again to resume"
-
-  # Nasdaq publishes an MD5 for most days. It matters only until the manifest has a SHA-256.
-  if [[ ! "$(manifest_get compressed_sha256)" ]]; then
-    status=$(curl --silent --show-error --location --retry 5 --output "$gz.md5sum" --write-out '%{http_code}' \
-      "$base_url/$filename.md5sum")
-    case "$status" in
-      200)
-        want=$(grep -oiE '\b[0-9a-f]{32}\b' "$gz.md5sum" | head -n 1 | tr '[:upper:]' '[:lower:]') \
-          || die "no MD5 in $gz.md5sum"
-        got=$(md5sum "$gz.part" | cut -d' ' -f1)
-        if [[ "$got" != "$want" ]]; then
-          rm "$gz.part"
-          die "$filename has MD5 $got, but Nasdaq says $want; deleted it, run this again"
-        fi
-        echo "MD5 matches Nasdaq's"
-        ;;
-      404) echo "warning: Nasdaq publishes no MD5 for $filename; checking only its size and gzip CRC" >&2 ;;
-      *) die "could not get $filename.md5sum: HTTP $status" ;;
-    esac
-    rm -f "$gz.md5sum"
-  fi
   mv "$gz.part" "$gz"
 fi
 
@@ -119,8 +98,9 @@ want=$(manifest_get compressed_sha256)
 [[ ! "$want" || "$sha256" == "$want" ]] \
   || die "$gz has SHA-256 $sha256, but $manifest says $want; delete it and run this again"
 
-# gzip checks its own CRC here, and a failure stops the script before anything is recorded.
-raw_sha256=$(gzip --decompress --stdout "$gz" | tee "$raw.part" | sha256sum | cut -d' ' -f1)
+# gzip checks its own CRC here, before anything is recorded.
+raw_sha256=$(gzip --decompress --stdout "$gz" | tee "$raw.part" | sha256sum | cut -d' ' -f1) \
+  || die "could not decompress $gz; unless the disk is full, delete it and run this again"
 manifest_check compressed_sha256 "$sha256"
 manifest_check uncompressed_bytes "$(size_of "$raw.part")"
 manifest_check uncompressed_sha256 "$raw_sha256"

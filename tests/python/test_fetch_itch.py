@@ -29,10 +29,7 @@ class Repo:
     """A copy of the script with its own manifest, data directory and server."""
 
     def __init__(self, root: Path) -> None:
-        self.files = {
-            f"/{NAME}.gz": GZ,
-            f"/{NAME}.gz.md5sum": f"MD5 ({NAME}.gz) = {hashlib.md5(GZ).hexdigest()}\r\n".encode(),
-        }
+        self.files = {f"/{NAME}.gz": GZ}
         self.requests: list[tuple[str, str | None]] = []
         self.manifest = root / "data" / "manifest.yaml"
         self.manifest.parent.mkdir()
@@ -123,15 +120,6 @@ def test_resumes_an_interrupted_download(repo: Repo) -> None:
     assert (repo.data / NAME).read_bytes() == RAW
 
 
-def test_rejects_a_bad_md5(repo: Repo) -> None:
-    repo.files[f"/{NAME}.gz.md5sum"] = b"0" * 32
-    result = repo.fetch()
-    assert result.returncode == 1
-    assert "Nasdaq says" in result.stderr
-    assert not (repo.data / NAME).exists()
-    assert not (repo.data / f"{NAME}.gz.part").exists()
-
-
 def test_rejects_a_file_that_differs_from_the_manifest(repo: Repo) -> None:
     text = repo.manifest.read_text()
     wrong = f" compressed_sha256: {'0' * 64}"
@@ -143,10 +131,12 @@ def test_rejects_a_file_that_differs_from_the_manifest(repo: Repo) -> None:
 
 
 def test_records_nothing_for_a_corrupt_gzip(repo: Repo) -> None:
-    corrupt = GZ[:-8] + bytes(8)  # a wrong CRC, with no MD5 to catch it first
+    corrupt = GZ[:-8] + bytes(8)  # a wrong CRC and length
     repo.files = {f"/{NAME}.gz": corrupt}
     before = repo.manifest.read_text()
-    assert repo.fetch().returncode != 0
+    result = repo.fetch()
+    assert result.returncode == 1
+    assert "could not decompress" in result.stderr
     assert repo.manifest.read_text() == before
     assert not (repo.data / NAME).exists()
 
