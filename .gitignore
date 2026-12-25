@@ -11,10 +11,12 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
-# Market data (never commit ITCH files)
-/data/
+# Market data (never commit ITCH files); only the manifest is tracked
+/data/*
+!/data/manifest.yaml
 *.itch
 *.itch.gz
+*.NASDAQ_ITCH50*
 
 # Editors / OS
 .vscode/
