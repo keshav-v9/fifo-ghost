@@ -1,0 +1,58 @@
+use super::*;
+
+const COUNTING: [u8; 10] = [0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x10, 0x32];
+
+#[test]
+fn reads_most_significant_byte_first() {
+    let bytes: &[u8] = &COUNTING;
+    assert!(be16(bytes, 0) == 0x0123);
+    assert!(be32(bytes, 0) == 0x0123_4567);
+    assert!(be48(bytes, 0) == 0x0123_4567_89ab);
+    assert!(be64(bytes, 0) == 0x0123_4567_89ab_cdef);
+}
+
+/// The last offset of each is the largest that its contract allows here.
+#[test]
+fn reads_at_an_offset() {
+    let bytes: &[u8] = &COUNTING;
+    assert!(be16(bytes, 1) == 0x2345);
+    assert!(be16(bytes, 8) == 0x1032);
+    assert!(be32(bytes, 3) == 0x6789_abcd);
+    assert!(be32(bytes, 6) == 0xcdef_1032);
+    assert!(be48(bytes, 1) == 0x2345_6789_abcd);
+    assert!(be48(bytes, 4) == 0x89ab_cdef_1032);
+    assert!(be64(bytes, 1) == 0x2345_6789_abcd_ef10);
+    assert!(be64(bytes, 2) == 0x4567_89ab_cdef_1032);
+}
+
+#[test]
+fn reads_maximum_values() {
+    let bytes: &[u8] = &[0xff; 8];
+    assert!(be16(bytes, 0) == u16::MAX);
+    assert!(be32(bytes, 0) == u32::MAX);
+    assert!(be48(bytes, 0) == 0xffff_ffff_ffff);
+    assert!(be64(bytes, 0) == u64::MAX);
+}
+
+/// A byte on its own shows which place it goes to, and that its neighbours don't leak in.
+#[test]
+fn places_each_byte() {
+    let low: &[u8] = &[0xff, 0, 0, 0, 0, 0, 0, 0, 1, 0xff];
+    assert!(be16(low, 7) == 1);
+    assert!(be32(low, 5) == 1);
+    assert!(be48(low, 3) == 1);
+    assert!(be64(low, 1) == 1);
+
+    let high: &[u8] = &[0xff, 0x80, 0, 0, 0, 0, 0, 0, 0, 0xff];
+    assert!(be16(high, 1) == 0x8000);
+    assert!(be32(high, 1) == 0x8000_0000);
+    assert!(be48(high, 1) == 0x8000_0000_0000);
+    assert!(be64(high, 1) == 0x8000_0000_0000_0000);
+}
+
+/// 09:30:00.000000001 in nanoseconds since midnight, as in an ITCH message.
+#[test]
+fn reads_a_timestamp() {
+    let bytes: &[u8] = &[0x1f, 0x1a, 0xce, 0xd9, 0xf0, 0x01];
+    assert!(be48(bytes, 0) == 34_200_000_000_001);
+}
