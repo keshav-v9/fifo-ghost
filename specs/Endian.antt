@@ -1,0 +1,25 @@
+-- ITCH's integers: big-endian, so the byte at the lowest offset is the most significant.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌^◌
+from native.List use get_or
+from std.List use List
+
+-- The byte at an offset. Past the end it is 0, which no caller sees, since each decoder requires its bytes.
+abbrev pub byte_at : List ℕ → ℕ → ℕ
+byte_at bytes offset = get_or bytes offset 0
+
+abbrev pub be16 : List ℕ → ℕ → ℕ
+be16 bytes offset = byte_at bytes offset * 2 ^ 8 + byte_at bytes (offset + 1)
+
+abbrev pub be32 : List ℕ → ℕ → ℕ
+be32 bytes offset =
+    byte_at bytes offset * 2 ^ 24
+    + byte_at bytes (offset + 1) * 2 ^ 16
+    + byte_at bytes (offset + 2) * 2 ^ 8
+    + byte_at bytes (offset + 3)
+
+abbrev pub be48 : List ℕ → ℕ → ℕ
+be48 bytes offset = be16 bytes offset * 2 ^ 32 + be32 bytes (offset + 2)
+
+abbrev pub be64 : List ℕ → ℕ → ℕ
+be64 bytes offset = be32 bytes offset * 2 ^ 32 + be32 bytes (offset + 4)
