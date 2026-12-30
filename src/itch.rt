@@ -1,0 +1,427 @@
+//! Views of ITCH 5.0's messages.
+//!
+//! A view borrows a message's bytes and decodes a field when it is asked for. `new` checks the length and the
+//! type byte once. The length is then the view's invariant, so no accessor checks anything.
+//!
+//! A price is a `u32` with 4 implied decimals, so 1234500 is $123.45. It is never a float. Text is ASCII,
+//! padded on the right with spaces. Flags stay as the byte that Nasdaq sent.
+
+use crate::endian::{be16, be32, be48, be64};
+
+#[cfg(test)]
+mod tests;
+
+/// A message's length by its type byte, or 0 if ITCH 5.0 has no such type.
+pub const LENGTHS: [u8; 256] = {
+    let mut lengths = [0; 256];
+    lengths[SystemEvent::TYPE as usize] = SystemEvent::LENGTH as u8;
+    lengths[StockDirectory::TYPE as usize] = StockDirectory::LENGTH as u8;
+    lengths[AddOrder::TYPE as usize] = AddOrder::LENGTH as u8;
+    lengths[AddOrderMpid::TYPE as usize] = AddOrderMpid::LENGTH as u8;
+    lengths[OrderExecuted::TYPE as usize] = OrderExecuted::LENGTH as u8;
+    lengths[OrderExecutedWithPrice::TYPE as usize] = OrderExecutedWithPrice::LENGTH as u8;
+    lengths[OrderCancel::TYPE as usize] = OrderCancel::LENGTH as u8;
+    lengths[OrderDelete::TYPE as usize] = OrderDelete::LENGTH as u8;
+    lengths[OrderReplace::TYPE as usize] = OrderReplace::LENGTH as u8;
+    lengths[Trade::TYPE as usize] = Trade::LENGTH as u8;
+    lengths[CrossTrade::TYPE as usize] = CrossTrade::LENGTH as u8;
+
+    // The engine skips these, so they have no view. A type that isn't here at all is an error in the file.
+    lengths[b'H' as usize] = 25; // Stock trading action
+    lengths[b'Y' as usize] = 20; // Reg SHO short sale restriction
+    lengths[b'L' as usize] = 26; // Market participant position
+    lengths[b'V' as usize] = 35; // Market-wide circuit breaker levels
+    lengths[b'W' as usize] = 12; // Market-wide circuit breaker status
+    lengths[b'K' as usize] = 28; // IPO quoting period
+    lengths[b'J' as usize] = 35; // Limit up, limit down auction collar
+    lengths[b'h' as usize] = 21; // Operational halt
+    lengths[b'B' as usize] = 19; // Broken trade
+    lengths[b'I' as usize] = 50; // Net order imbalance
+    lengths[b'N' as usize] = 20; // Retail price improvement
+    lengths[b'O' as usize] = 48; // Direct listing with a capital raise; newer than our sample days
+    lengths
+};
+
+/// The length of a message whose first byte is `kind`, or `None` if ITCH 5.0 has no such type.
+#[total]
+pub fn expected_length(kind: u8) -> Option<usize> {
+    match LENGTHS[kind as usize] {
+        0 => None,
+        length => Some(length as usize),
+    }
+}
+
+#[total]
+#[inline(always)]
+fn text2(bytes: &[u8], offset: usize) -> [u8; 2]
+    requires { offset + 2 ≤ length bytes.now }
+    ensures { result ≡ specs.text2 bytes.now offset }
+{
+    [bytes[offset], bytes[offset + 1]]
+}
+
+#[total]
+#[inline(always)]
+fn text4(bytes: &[u8], offset: usize) -> [u8; 4]
+    requires { offset + 4 ≤ length bytes.now }
+    ensures { result ≡ specs.text4 bytes.now offset }
+{
+    [bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]]
+}
+
+#[total]
+#[inline(always)]
+fn text8(bytes: &[u8], offset: usize) -> [u8; 8]
+    requires { offset + 8 ≤ length bytes.now }
+    ensures { result ≡ specs.text8 bytes.now offset }
+{
+    [
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3],
+        bytes[offset + 4],
+        bytes[offset + 5],
+        bytes[offset + 6],
+        bytes[offset + 7],
+    ]
+}
+
+/// Writes one accessor, from its name, its decoder and its offset. A clause has to be spelled out in the
+/// macro, so there is a rule for each decoder.
+macro_rules! accessor {
+    ($View:ident, $(#[doc = $doc:literal])* $name:ident, byte, $offset:literal) => {
+        impl $View<'_> {
+            $(#[doc = $doc])*
+            #[total]
+            #[inline(always)]
+            pub fn $name(&self) -> u8
+                ensures { result ≡ specs.byte_at self.now.bytes.now $offset }
+            {
+                self.bytes[$offset]
+            }
+        }
+    };
+    ($View:ident, $(#[doc = $doc:literal])* $name:ident, be16, $offset:literal) => {
+        impl $View<'_> {
+            $(#[doc = $doc])*
+            #[total]
+            #[inline(always)]
+            pub fn $name(&self) -> u16
+                ensures { result ≡ specs.be16 self.now.bytes.now $offset }
+            {
+                be16(self.bytes, $offset)
+            }
+        }
+    };
+    ($View:ident, $(#[doc = $doc:literal])* $name:ident, be32, $offset:literal) => {
+        impl $View<'_> {
+            $(#[doc = $doc])*
+            #[total]
+            #[inline(always)]
+            pub fn $name(&self) -> u32
+                ensures { result ≡ specs.be32 self.now.bytes.now $offset }
+            {
+                be32(self.bytes, $offset)
+            }
+        }
+    };
+    ($View:ident, $(#[doc = $doc:literal])* $name:ident, be48, $offset:literal) => {
+        impl $View<'_> {
+            $(#[doc = $doc])*
+            #[total]
+            #[inline(always)]
+            pub fn $name(&self) -> u64
+                ensures { result ≡ specs.be48 self.now.bytes.now $offset }
+            {
+                be48(self.bytes, $offset)
+            }
+        }
+    };
+    ($View:ident, $(#[doc = $doc:literal])* $name:ident, be64, $offset:literal) => {
+        impl $View<'_> {
+            $(#[doc = $doc])*
+            #[total]
+            #[inline(always)]
+            pub fn $name(&self) -> u64
+                ensures { result ≡ specs.be64 self.now.bytes.now $offset }
+            {
+                be64(self.bytes, $offset)
+            }
+        }
+    };
+    ($View:ident, $(#[doc = $doc:literal])* $name:ident, text2, $offset:literal) => {
+        impl $View<'_> {
+            $(#[doc = $doc])*
+            #[total]
+            #[inline(always)]
+            pub fn $name(&self) -> [u8; 2]
+                ensures { result ≡ specs.text2 self.now.bytes.now $offset }
+            {
+                text2(self.bytes, $offset)
+            }
+        }
+    };
+    ($View:ident, $(#[doc = $doc:literal])* $name:ident, text4, $offset:literal) => {
+        impl $View<'_> {
+            $(#[doc = $doc])*
+            #[total]
+            #[inline(always)]
+            pub fn $name(&self) -> [u8; 4]
+                ensures { result ≡ specs.text4 self.now.bytes.now $offset }
+            {
+                text4(self.bytes, $offset)
+            }
+        }
+    };
+    ($View:ident, $(#[doc = $doc:literal])* $name:ident, text8, $offset:literal) => {
+        impl $View<'_> {
+            $(#[doc = $doc])*
+            #[total]
+            #[inline(always)]
+            pub fn $name(&self) -> [u8; 8]
+                ensures { result ≡ specs.text8 self.now.bytes.now $offset }
+            {
+                text8(self.bytes, $offset)
+            }
+        }
+    };
+}
+
+/// Writes a view's constructor and accessors, those of the common header included. A macro can't put a
+/// character in a clause, so the type byte is given as a number too. The proof of `new` needs both to agree.
+macro_rules! view {
+    ($View:ident, $kind:literal = $code:literal, $length:literal;
+     $($(#[doc = $doc:literal])* $name:ident: $decoder:ident $offset:literal;)*) => {
+        impl<'a> $View<'a> {
+            /// The type byte.
+            pub const TYPE: u8 = $kind;
+
+            /// The length in bytes, without the 2-byte prefix that frames a message in a file.
+            pub const LENGTH: usize = $length;
+
+            /// `None` if the length or the type byte is wrong.
+            #[total]
+            #[inline(always)]
+            pub fn new(bytes: &'a [u8]) -> Option<$View<'a>>
+                ensures made { (view : _) → result ≡ Some view → view.bytes.now ≡ bytes.now }
+                ensures checked { (view : _) → result ≡ Some view → specs.byte_at bytes.now 0 ≡ $code }
+                ensures refused {
+                    result ≡ None → length bytes.now ≡ $length → specs.byte_at bytes.now 0 ≢ $code
+                }
+            {
+                if bytes.len() != $length {
+                    return None;
+                }
+                if bytes[0] != $kind {
+                    return None;
+                }
+                Some($View { bytes })
+            }
+        }
+
+        accessor!($View,
+            /// The stock's number for the day, or 0 if the message isn't about one.
+            stock_locate, be16, 1);
+        accessor!($View,
+            /// Nasdaq's own tracking number.
+            tracking_number, be16, 3);
+        accessor!($View,
+            /// Nanoseconds since midnight, Eastern time.
+            timestamp, be48, 5);
+        $(accessor!($View, $(#[doc = $doc])* $name, $decoder, $offset);)*
+    };
+}
+
+/// `S`: The start or end of a part of the trading day.
+#[derive(Clone, Copy)]
+pub struct SystemEvent<'a> {
+    pub bytes: &'a [u8],
+    ghost sized: { length bytes.now ≡ 12 },
+}
+
+view! {
+    SystemEvent, b'S' = 0x53, 12;
+    /// `O` and `C` start and end the messages, `S` and `E` system hours, `Q` and `M` market hours.
+    event_code: byte 11;
+}
+
+/// `R`: A stock's details, sent before trading. It ties the day's `stock_locate` to a symbol.
+#[derive(Clone, Copy)]
+pub struct StockDirectory<'a> {
+    pub bytes: &'a [u8],
+    ghost sized: { length bytes.now ≡ 39 },
+}
+
+view! {
+    StockDirectory, b'R' = 0x52, 39;
+    stock: text8 11;
+    market_category: byte 19;
+    financial_status: byte 20;
+    round_lot_size: be32 21;
+    /// `Y` or `N`.
+    round_lots_only: byte 25;
+    issue_classification: byte 26;
+    issue_sub_type: text2 27;
+    /// `P` for a live stock, `T` for a test one.
+    authenticity: byte 29;
+    /// `Y`, `N`, or a space if it isn't known.
+    short_sale_threshold: byte 30;
+    /// `Y`, `N`, or a space.
+    ipo_flag: byte 31;
+    /// `1`, `2`, or a space.
+    luld_price_tier: byte 32;
+    /// `Y`, `N`, or a space.
+    etp_flag: byte 33;
+    etp_leverage_factor: be32 34;
+    /// `Y` or `N`.
+    inverse_indicator: byte 38;
+}
+
+/// `A`: A new order from an unnamed market participant.
+#[derive(Clone, Copy)]
+pub struct AddOrder<'a> {
+    pub bytes: &'a [u8],
+    ghost sized: { length bytes.now ≡ 36 },
+}
+
+view! {
+    AddOrder, b'A' = 0x41, 36;
+    /// The order's number, unique within the day.
+    order_ref: be64 11;
+    /// `B` or `S`.
+    side: byte 19;
+    shares: be32 20;
+    stock: text8 24;
+    price: be32 32;
+}
+
+/// `F`: A new order from a named market participant.
+#[derive(Clone, Copy)]
+pub struct AddOrderMpid<'a> {
+    pub bytes: &'a [u8],
+    ghost sized: { length bytes.now ≡ 40 },
+}
+
+view! {
+    AddOrderMpid, b'F' = 0x46, 40;
+    /// The order's number, unique within the day.
+    order_ref: be64 11;
+    /// `B` or `S`.
+    side: byte 19;
+    shares: be32 20;
+    stock: text8 24;
+    price: be32 32;
+    /// The participant's MPID.
+    attribution: text4 36;
+}
+
+/// `E`: Shares of a displayed order traded at its own price.
+#[derive(Clone, Copy)]
+pub struct OrderExecuted<'a> {
+    pub bytes: &'a [u8],
+    ghost sized: { length bytes.now ≡ 31 },
+}
+
+view! {
+    OrderExecuted, b'E' = 0x45, 31;
+    order_ref: be64 11;
+    executed_shares: be32 19;
+    match_number: be64 23;
+}
+
+/// `C`: Shares of a displayed order traded at another price.
+#[derive(Clone, Copy)]
+pub struct OrderExecutedWithPrice<'a> {
+    pub bytes: &'a [u8],
+    ghost sized: { length bytes.now ≡ 36 },
+}
+
+view! {
+    OrderExecutedWithPrice, b'C' = 0x43, 36;
+    order_ref: be64 11;
+    executed_shares: be32 19;
+    match_number: be64 23;
+    /// `N` if the volume is also in a cross trade, so counting both would double it, and otherwise `Y`.
+    printable: byte 31;
+    /// What it traded at.
+    price: be32 32;
+}
+
+/// `X`: Some of an order's shares were cancelled.
+#[derive(Clone, Copy)]
+pub struct OrderCancel<'a> {
+    pub bytes: &'a [u8],
+    ghost sized: { length bytes.now ≡ 23 },
+}
+
+view! {
+    OrderCancel, b'X' = 0x58, 23;
+    order_ref: be64 11;
+    /// How many were removed, not how many are left.
+    cancelled_shares: be32 19;
+}
+
+/// `D`: All that was left of an order was cancelled.
+#[derive(Clone, Copy)]
+pub struct OrderDelete<'a> {
+    pub bytes: &'a [u8],
+    ghost sized: { length bytes.now ≡ 19 },
+}
+
+view! {
+    OrderDelete, b'D' = 0x44, 19;
+    order_ref: be64 11;
+}
+
+/// `U`: An order was replaced by one with a new number, so it loses its place in the queue. Its side and
+/// stock stay the same.
+#[derive(Clone, Copy)]
+pub struct OrderReplace<'a> {
+    pub bytes: &'a [u8],
+    ghost sized: { length bytes.now ≡ 35 },
+}
+
+view! {
+    OrderReplace, b'U' = 0x55, 35;
+    original_order_ref: be64 11;
+    new_order_ref: be64 19;
+    shares: be32 27;
+    price: be32 31;
+}
+
+/// `P`: A trade against a hidden order. It doesn't change the displayed book.
+#[derive(Clone, Copy)]
+pub struct Trade<'a> {
+    pub bytes: &'a [u8],
+    ghost sized: { length bytes.now ≡ 44 },
+}
+
+view! {
+    Trade, b'P' = 0x50, 44;
+    order_ref: be64 11;
+    /// `B` or `S`, though Nasdaq has sent only `B` since 2014.
+    side: byte 19;
+    shares: be32 20;
+    stock: text8 24;
+    price: be32 32;
+    match_number: be64 36;
+}
+
+/// `Q`: An auction's trade, such as the open or the close.
+#[derive(Clone, Copy)]
+pub struct CrossTrade<'a> {
+    pub bytes: &'a [u8],
+    ghost sized: { length bytes.now ≡ 40 },
+}
+
+view! {
+    CrossTrade, b'Q' = 0x51, 40;
+    /// Wider than in any other message.
+    shares: be64 11;
+    stock: text8 19;
+    price: be32 27;
+    match_number: be64 31;
+    /// `O` for the open, `C` for the close, `H` for an IPO or a halted stock.
+    cross_type: byte 39;
+}

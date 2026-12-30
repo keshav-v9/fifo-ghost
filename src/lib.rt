@@ -4,6 +4,7 @@
 //! simulates a market maker's virtual quotes at their exact place in the FIFO queue.
 
 pub mod endian;
+pub mod itch;
 
 #[cfg(test)]
 mod tests;
