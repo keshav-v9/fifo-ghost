@@ -1,0 +1,17 @@
+-- ITCH's text fields: a fixed number of bytes, which the message pads on the right with spaces.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.fifo_ghost.specs.Endian use byte_at
+from std.List use List, [], ◌∷◌
+
+abbrev pub text2 : List ℕ → ℕ → List ℕ
+text2 bytes offset = [ byte_at bytes offset, byte_at bytes (offset + 1) ]
+
+abbrev pub text4 : List ℕ → ℕ → List ℕ
+text4 bytes offset = [ byte_at bytes offset, byte_at bytes (offset + 1), byte_at bytes (offset + 2),
+    byte_at bytes (offset + 3) ]
+
+abbrev pub text8 : List ℕ → ℕ → List ℕ
+text8 bytes offset = [ byte_at bytes offset, byte_at bytes (offset + 1), byte_at bytes (offset + 2),
+    byte_at bytes (offset + 3), byte_at bytes (offset + 4), byte_at bytes (offset + 5),
+    byte_at bytes (offset + 6), byte_at bytes (offset + 7) ]
