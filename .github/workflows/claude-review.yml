@@ -1,0 +1,54 @@
+name: Claude review
+
+# Start a review by commenting "@claude review this" on an open PR,
+# or by adding the "claude-review" label to it.
+on:
+  issue_comment:
+    types: [created]
+  pull_request:
+    types: [labeled]
+
+jobs:
+  review:
+    if: >-
+      (github.event_name == 'pull_request' &&
+        github.event.label.name == 'claude-review' &&
+        github.event.pull_request.state == 'open') ||
+      (github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request &&
+        github.event.issue.state == 'open' &&
+        contains(github.event.comment.body, '@claude') &&
+        contains(github.event.comment.body, 'review') &&
+        contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The job token can comment on PRs but cannot push code.
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # Full history, so the PR can be diffed against its merge base.
+          fetch-depth: 0
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Use the job token above instead of the Claude GitHub App's token,
+          # which has write access to code.
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          # Checks out the PR head and posts the review in one progress comment.
+          track_progress: "true"
+          include_fix_links: "false"
+          prompt: |
+            Review pull request #${{ github.event.pull_request.number || github.event.issue.number }} with the review-code skill. Load it with the Skill tool before you start, and follow its checks and output format. If it does not load, say so in the comment and stop.
+
+            If the triggering comment asks for a particular focus, give that priority.
+
+            This is a read-only review: do not edit, commit, or push, even if the triggering comment asks for it. The final comment must contain the complete review, not a summary of it, including the Codex prompt in a fenced code block when fixes are recommended.
+          claude_args: |
+            --permission-mode dontAsk
+            --allowedTools "ToolSearch,Skill(review-code),Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
+            --disallowedTools "Edit,Write,NotebookEdit,WebFetch,WebSearch,Bash(git add:*),Bash(git commit:*),Bash(git push:*),Bash(git rm:*)"
