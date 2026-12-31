@@ -1,0 +1,49 @@
+//! Big-endian decoders for ITCH's integer fields: prices, share counts, order numbers and the
+//! 48-bit nanosecond timestamp.
+//!
+//! Each takes the message and the field's offset. The caller proves that the field is in bounds, so
+//! nothing is checked at run time.
+
+#[cfg(test)]
+mod tests;
+
+/// The two bytes at `offset`.
+#[total]
+#[inline(always)]
+pub fn be16(bytes: &[u8], offset: usize) -> u16
+    requires { offset + 2 ≤ length bytes.now }
+    ensures { result ≡ specs.be16 bytes.now offset }
+{
+    (bytes[offset] as u16) << 8 | bytes[offset + 1] as u16
+}
+
+/// The four bytes at `offset`.
+#[total]
+#[inline(always)]
+pub fn be32(bytes: &[u8], offset: usize) -> u32
+    requires { offset + 4 ≤ length bytes.now }
+    ensures { result ≡ specs.be32 bytes.now offset }
+{
+    (be16(bytes, offset) as u32) << 16 | be16(bytes, offset + 2) as u32
+}
+
+/// The six bytes at `offset`, such as ITCH's timestamp of nanoseconds since midnight.
+#[total]
+#[inline(always)]
+pub fn be48(bytes: &[u8], offset: usize) -> u64
+    requires { offset + 6 ≤ length bytes.now }
+    ensures value { result ≡ specs.be48 bytes.now offset }
+    ensures small { result < 2 ^ 48 }
+{
+    (be16(bytes, offset) as u64) << 32 | be32(bytes, offset + 2) as u64
+}
+
+/// The eight bytes at `offset`.
+#[total]
+#[inline(always)]
+pub fn be64(bytes: &[u8], offset: usize) -> u64
+    requires { offset + 8 ≤ length bytes.now }
+    ensures { result ≡ specs.be64 bytes.now offset }
+{
+    (be32(bytes, offset) as u64) << 32 | be32(bytes, offset + 4) as u64
+}

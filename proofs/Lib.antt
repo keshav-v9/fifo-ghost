@@ -1,0 +1,9 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Endian
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.fifo_ghost.crate.proofs.Endian use join16, join32, join48, join64
+
+-- `with_elements` relates an index to the specs' `get_or`, and the others join the halves of a word.
+pub ruleset default_tactic = (with_elements, join16, join32, join48, join64)

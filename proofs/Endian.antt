@@ -1,0 +1,22 @@
+-- A big-endian word from its two halves: `high << k | low` is a sum, since the halves share no bits.
+
+from Prim.Native.Nat use bit_or, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from native.Bits use mul-two-pow-bit_or
+from native.Nat use mod-eq_of_lt
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+pub join16 : (high low : ℕ) → high < 2 ^ 8 → low < 2 ^ 8
+    → bit_or (high * 2 ^ 8 % 2 ^ 16) low ≡ high * 2 ^ 8 + low
+join16 high low h l = ap (λ n. bit_or n low) (mod-eq_of_lt omega) ∙ mul-two-pow-bit_or 8 high low l
+
+pub join32 : (high low : ℕ) → high < 2 ^ 16 → low < 2 ^ 16
+    → bit_or (high * 2 ^ 16 % 2 ^ 32) low ≡ high * 2 ^ 16 + low
+join32 high low h l = ap (λ n. bit_or n low) (mod-eq_of_lt omega) ∙ mul-two-pow-bit_or 16 high low l
+
+pub join48 : (high low : ℕ) → high < 2 ^ 16 → low < 2 ^ 32
+    → bit_or (high * 2 ^ 32 % 2 ^ 64) low ≡ high * 2 ^ 32 + low
+join48 high low h l = ap (λ n. bit_or n low) (mod-eq_of_lt omega) ∙ mul-two-pow-bit_or 32 high low l
+
+pub join64 : (high low : ℕ) → high < 2 ^ 32 → low < 2 ^ 32
+    → bit_or (high * 2 ^ 32 % 2 ^ 64) low ≡ high * 2 ^ 32 + low
+join64 high low h l = ap (λ n. bit_or n low) (mod-eq_of_lt omega) ∙ mul-two-pow-bit_or 32 high low l
