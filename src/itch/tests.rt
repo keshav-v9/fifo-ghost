@@ -1,0 +1,264 @@
+use super::*;
+
+// In these messages each byte after the first is its own offset, so a wrong offset, width or byte order shows.
+
+#[test]
+fn reads_system_event() {
+    let bytes: &[u8] = &[b'S', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    let message = SystemEvent::new(bytes).unwrap();
+    assert!(message.stock_locate() == 0x0102);
+    assert!(message.tracking_number() == 0x0304);
+    assert!(message.timestamp() == 0x0506_0708_090a);
+    assert!(message.event_code() == 11);
+}
+
+#[test]
+fn reads_stock_directory() {
+    let bytes: &[u8] = &[
+        b'R', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+        25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
+    ];
+    let message = StockDirectory::new(bytes).unwrap();
+    assert!(message.stock_locate() == 0x0102);
+    assert!(message.tracking_number() == 0x0304);
+    assert!(message.timestamp() == 0x0506_0708_090a);
+    assert!(message.stock() == [11, 12, 13, 14, 15, 16, 17, 18]);
+    assert!(message.market_category() == 19);
+    assert!(message.financial_status() == 20);
+    assert!(message.round_lot_size() == 0x1516_1718);
+    assert!(message.round_lots_only() == 25);
+    assert!(message.issue_classification() == 26);
+    assert!(message.issue_sub_type() == [27, 28]);
+    assert!(message.authenticity() == 29);
+    assert!(message.short_sale_threshold() == 30);
+    assert!(message.ipo_flag() == 31);
+    assert!(message.luld_price_tier() == 32);
+    assert!(message.etp_flag() == 33);
+    assert!(message.etp_leverage_factor() == 0x2223_2425);
+    assert!(message.inverse_indicator() == 38);
+}
+
+#[test]
+fn reads_add_order() {
+    let bytes: &[u8] = &[
+        b'A', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+        25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
+    ];
+    let message = AddOrder::new(bytes).unwrap();
+    assert!(message.stock_locate() == 0x0102);
+    assert!(message.tracking_number() == 0x0304);
+    assert!(message.timestamp() == 0x0506_0708_090a);
+    assert!(message.order_ref() == 0x0b0c_0d0e_0f10_1112);
+    assert!(message.side() == 19);
+    assert!(message.shares() == 0x1415_1617);
+    assert!(message.stock() == [24, 25, 26, 27, 28, 29, 30, 31]);
+    assert!(message.price() == 0x2021_2223);
+}
+
+#[test]
+fn reads_add_order_mpid() {
+    let bytes: &[u8] = &[
+        b'F', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+        25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
+    ];
+    let message = AddOrderMpid::new(bytes).unwrap();
+    assert!(message.stock_locate() == 0x0102);
+    assert!(message.tracking_number() == 0x0304);
+    assert!(message.timestamp() == 0x0506_0708_090a);
+    assert!(message.order_ref() == 0x0b0c_0d0e_0f10_1112);
+    assert!(message.side() == 19);
+    assert!(message.shares() == 0x1415_1617);
+    assert!(message.stock() == [24, 25, 26, 27, 28, 29, 30, 31]);
+    assert!(message.price() == 0x2021_2223);
+    assert!(message.attribution() == [36, 37, 38, 39]);
+}
+
+#[test]
+fn reads_order_executed() {
+    let bytes: &[u8] = &[
+        b'E', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+        25, 26, 27, 28, 29, 30,
+    ];
+    let message = OrderExecuted::new(bytes).unwrap();
+    assert!(message.stock_locate() == 0x0102);
+    assert!(message.tracking_number() == 0x0304);
+    assert!(message.timestamp() == 0x0506_0708_090a);
+    assert!(message.order_ref() == 0x0b0c_0d0e_0f10_1112);
+    assert!(message.executed_shares() == 0x1314_1516);
+    assert!(message.match_number() == 0x1718_191a_1b1c_1d1e);
+}
+
+#[test]
+fn reads_order_executed_with_price() {
+    let bytes: &[u8] = &[
+        b'C', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+        25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
+    ];
+    let message = OrderExecutedWithPrice::new(bytes).unwrap();
+    assert!(message.stock_locate() == 0x0102);
+    assert!(message.tracking_number() == 0x0304);
+    assert!(message.timestamp() == 0x0506_0708_090a);
+    assert!(message.order_ref() == 0x0b0c_0d0e_0f10_1112);
+    assert!(message.executed_shares() == 0x1314_1516);
+    assert!(message.match_number() == 0x1718_191a_1b1c_1d1e);
+    assert!(message.printable() == 31);
+    assert!(message.price() == 0x2021_2223);
+}
+
+#[test]
+fn reads_order_cancel() {
+    let bytes: &[u8] = &[
+        b'X', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+    ];
+    let message = OrderCancel::new(bytes).unwrap();
+    assert!(message.stock_locate() == 0x0102);
+    assert!(message.tracking_number() == 0x0304);
+    assert!(message.timestamp() == 0x0506_0708_090a);
+    assert!(message.order_ref() == 0x0b0c_0d0e_0f10_1112);
+    assert!(message.cancelled_shares() == 0x1314_1516);
+}
+
+#[test]
+fn reads_order_delete() {
+    let bytes: &[u8] = &[b'D', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
+    let message = OrderDelete::new(bytes).unwrap();
+    assert!(message.stock_locate() == 0x0102);
+    assert!(message.tracking_number() == 0x0304);
+    assert!(message.timestamp() == 0x0506_0708_090a);
+    assert!(message.order_ref() == 0x0b0c_0d0e_0f10_1112);
+}
+
+#[test]
+fn reads_order_replace() {
+    let bytes: &[u8] = &[
+        b'U', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+        25, 26, 27, 28, 29, 30, 31, 32, 33, 34,
+    ];
+    let message = OrderReplace::new(bytes).unwrap();
+    assert!(message.stock_locate() == 0x0102);
+    assert!(message.tracking_number() == 0x0304);
+    assert!(message.timestamp() == 0x0506_0708_090a);
+    assert!(message.original_order_ref() == 0x0b0c_0d0e_0f10_1112);
+    assert!(message.new_order_ref() == 0x1314_1516_1718_191a);
+    assert!(message.shares() == 0x1b1c_1d1e);
+    assert!(message.price() == 0x1f20_2122);
+}
+
+#[test]
+fn reads_trade() {
+    let bytes: &[u8] = &[
+        b'P', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+        25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43,
+    ];
+    let message = Trade::new(bytes).unwrap();
+    assert!(message.stock_locate() == 0x0102);
+    assert!(message.tracking_number() == 0x0304);
+    assert!(message.timestamp() == 0x0506_0708_090a);
+    assert!(message.order_ref() == 0x0b0c_0d0e_0f10_1112);
+    assert!(message.side() == 19);
+    assert!(message.shares() == 0x1415_1617);
+    assert!(message.stock() == [24, 25, 26, 27, 28, 29, 30, 31]);
+    assert!(message.price() == 0x2021_2223);
+    assert!(message.match_number() == 0x2425_2627_2829_2a2b);
+}
+
+#[test]
+fn reads_cross_trade() {
+    let bytes: &[u8] = &[
+        b'Q', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+        25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
+    ];
+    let message = CrossTrade::new(bytes).unwrap();
+    assert!(message.stock_locate() == 0x0102);
+    assert!(message.tracking_number() == 0x0304);
+    assert!(message.timestamp() == 0x0506_0708_090a);
+    assert!(message.shares() == 0x0b0c_0d0e_0f10_1112);
+    assert!(message.stock() == [19, 20, 21, 22, 23, 24, 25, 26]);
+    assert!(message.price() == 0x1b1c_1d1e);
+    assert!(message.match_number() == 0x1f20_2122_2324_2526);
+    assert!(message.cross_type() == 39);
+}
+
+/// Buy 100 AAPL at $190.1202, order 987654321, at 09:30:00.000000001.
+#[test]
+fn reads_a_realistic_add_order() {
+    let bytes: &[u8] = &[
+        b'A', 0x00, 0x0d, 0x00, 0x00, 0x1f, 0x1a, 0xce, 0xd9, 0xf0, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x3a, 0xde, 0x68, 0xb1, b'B', 0x00, 0x00, 0x00, 0x64, b'A', b'A', b'P', b'L', b' ', b' ',
+        b' ', b' ', 0x00, 0x1d, 0x02, 0x92,
+    ];
+    let order = AddOrder::new(bytes).unwrap();
+    assert!(order.stock_locate() == 13);
+    assert!(order.tracking_number() == 0);
+    assert!(order.timestamp() == 34_200_000_000_001);
+    assert!(order.order_ref() == 987_654_321);
+    assert!(order.side() == b'B');
+    assert!(order.shares() == 100);
+    assert!(order.stock() == *b"AAPL    ");
+    assert!(order.price() == 1_901_202);
+}
+
+#[test]
+fn refuses_a_wrong_length() {
+    let bytes: &[u8] = &[b'D', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+    assert!(OrderDelete::new(&bytes[..0]).is_none());
+    assert!(OrderDelete::new(&bytes[..18]).is_none());
+    assert!(OrderDelete::new(&bytes[..19]).is_some());
+    assert!(OrderDelete::new(bytes).is_none());
+}
+
+/// `A` and `C` are both 36 bytes long, so only the type byte tells them apart.
+#[test]
+fn refuses_another_type() {
+    let mut bytes = [0; 36];
+    bytes[0] = b'C';
+    assert!(AddOrder::new(&bytes).is_none());
+    assert!(OrderExecutedWithPrice::new(&bytes).is_some());
+}
+
+#[test]
+fn knows_the_length_of_each_viewed_type() {
+    assert!(expected_length(b'S') == Some(12));
+    assert!(expected_length(b'R') == Some(39));
+    assert!(expected_length(b'A') == Some(36));
+    assert!(expected_length(b'F') == Some(40));
+    assert!(expected_length(b'E') == Some(31));
+    assert!(expected_length(b'C') == Some(36));
+    assert!(expected_length(b'X') == Some(23));
+    assert!(expected_length(b'D') == Some(19));
+    assert!(expected_length(b'U') == Some(35));
+    assert!(expected_length(b'P') == Some(44));
+    assert!(expected_length(b'Q') == Some(40));
+}
+
+#[test]
+fn knows_the_length_of_each_skipped_type() {
+    assert!(expected_length(b'H') == Some(25));
+    assert!(expected_length(b'Y') == Some(20));
+    assert!(expected_length(b'L') == Some(26));
+    assert!(expected_length(b'V') == Some(35));
+    assert!(expected_length(b'W') == Some(12));
+    assert!(expected_length(b'K') == Some(28));
+    assert!(expected_length(b'J') == Some(35));
+    assert!(expected_length(b'h') == Some(21));
+    assert!(expected_length(b'B') == Some(19));
+    assert!(expected_length(b'I') == Some(50));
+    assert!(expected_length(b'N') == Some(20));
+    assert!(expected_length(b'O') == Some(48));
+}
+
+/// There are 11 types with a view and 12 that are skipped.
+#[test]
+fn knows_no_other_type() {
+    let mut known: u32 = 0;
+    for length in LENGTHS {
+        if length != 0 {
+            known = known.wrapping_add(1);
+        }
+    }
+    assert!(known == 23);
+    assert!(expected_length(0).is_none());
+    assert!(expected_length(b'a').is_none());
+    assert!(expected_length(b'Z').is_none());
+    assert!(expected_length(255).is_none());
+}

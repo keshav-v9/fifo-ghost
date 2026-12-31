@@ -1,3 +1,5 @@
 -- What the engine's functions return. A contract names these as `specs.NAME`.
 pub mod Endian
 pub from Endian use *
+pub mod Itch
+pub from Itch use *
