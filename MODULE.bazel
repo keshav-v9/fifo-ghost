@@ -1,0 +1,11 @@
+"""fifo-ghost: queue-aware market-making backtests on Nasdaq TotalView-ITCH 5.0, in Rattle."""
+
+module(
+    name = "fifo_ghost",
+    version = "0.1.0",
+)
+
+# Rattle has no package registry, so this resolves to a local checkout of
+# https://github.com/anthropics/rattle that holds a built compiler at
+# rattle/build/rattle. Point Bazel at it in user.bazelrc; see README.md.
+bazel_dep(name = "rattle")

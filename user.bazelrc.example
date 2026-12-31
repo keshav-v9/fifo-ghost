@@ -1,0 +1,3 @@
+# Copy to user.bazelrc (git ignores it) and set the path to the `rattle/`
+# folder of your Rattle checkout, the one that holds build/rattle.
+common --override_module=rattle=/absolute/path/to/rattle/rattle
