@@ -233,6 +233,37 @@ macro_rules! view {
     };
 }
 
+/// What every message starts with, for code that treats all types alike, even those with no view.
+#[derive(Clone, Copy)]
+pub struct Header<'a> {
+    pub bytes: &'a [u8],
+    ghost sized: { 11 ≤ length bytes.now },
+}
+
+impl<'a> Header<'a> {
+    /// `None` if the message is too short to have one.
+    #[total]
+    #[inline(always)]
+    pub fn new(bytes: &'a [u8]) -> Option<Header<'a>>
+        ensures { (header : _) → result ≡ Some header → header.bytes.now ≡ bytes.now }
+    {
+        if bytes.len() < 11 {
+            return None;
+        }
+        Some(Header { bytes })
+    }
+}
+
+accessor!(Header,
+    /// The type byte.
+    kind, byte, 0);
+accessor!(Header,
+    /// The stock's number for the day, or 0 if the message isn't about one.
+    stock_locate, be16, 1);
+accessor!(Header,
+    /// Nanoseconds since midnight, Eastern time.
+    timestamp, be48, 5);
+
 /// `S`: The start or end of a part of the trading day.
 #[derive(Clone, Copy)]
 pub struct SystemEvent<'a> {

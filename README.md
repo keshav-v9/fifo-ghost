@@ -56,6 +56,7 @@ Correctness and speed are never measured in the same build: `make build`/`make t
 | `scripts/` | data download and helper scripts |
 | `data/` | `manifest.yaml`, the list of sample days; downloads land here too but are never committed ([docs/data.md](docs/data.md)) |
 | `configs/` | experiment and strategy configs |
+| `results/` | what the tools measured ([results/README.md](results/README.md)) |
 | `docs/` | design notes, optimization report, write-up |
 
 ## Research question

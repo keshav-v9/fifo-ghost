@@ -27,6 +27,12 @@ Budget 15-20 GB for each day, 47 GB for all three:
 
 The script checks the free space before it downloads. Once a day is done you can delete its `.gz`; the script won't download it again while the decompressed file is there.
 
+## The files' format
+
+Each message follows a 2-byte big-endian length, which is Nasdaq's [BinaryFILE](https://m.nasdaqtrader.com/content/technicalSupport/specifications/dataproducts/binaryfile.pdf) format. That says that a length of 0 ends the session, and that a file without one is incomplete. The sample days have none, though they run to the last system event (`C`). So the parser accepts a file that ends after any whole message, and reports whether the marker was there.
+
+`tools/itch_stats` counts a file's messages, and [`results/msg_counts/`](../results/README.md) has the counts of each day.
+
 ## Why decompress once
 
 The parser streams the raw file. gunzip is much slower than the parser should be, so decompressing on every run would hide the parser's speed, and a benchmark that includes gunzip measures gunzip. The script writes the raw file once and every tool and benchmark reads that. None of them should read the `.gz`.
