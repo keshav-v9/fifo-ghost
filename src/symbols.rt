@@ -1,0 +1,89 @@
+//! Which stock each `stock_locate` is, from the day's stock directory (`R`) messages.
+
+use std::collections::HashMap;
+
+use crate::itch::StockDirectory;
+
+#[cfg(test)]
+mod tests;
+
+/// What the directory says of a stock. Flags stay as the byte that Nasdaq sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stock {
+    /// Padded on the right with spaces.
+    pub symbol: [u8; 8],
+    pub market_category: u8,
+    pub financial_status: u8,
+    pub round_lot_size: u32,
+    /// `P` for a live stock, `T` for a test one.
+    pub authenticity: u8,
+    /// `Y`, `N`, or a space.
+    pub etp_flag: u8,
+}
+
+/// The day's stocks, by locate and by ticker.
+#[derive(Drop)]
+pub struct SymbolTable {
+    /// Indexed by locate.
+    stocks: Vec<Option<Stock>>,
+    locates: HashMap<[u8; 8], u16>,
+}
+
+impl SymbolTable {
+    pub fn new() -> SymbolTable {
+        SymbolTable { stocks: Vec::new(), locates: HashMap::new() }
+    }
+
+    /// Adds a stock. Nasdaq may send one again with new details, which then replace the old.
+    pub fn record(&mut self, it: &StockDirectory<'_>) {
+        let index = it.stock_locate() as usize;
+        while self.stocks.len() <= index {
+            self.stocks.push(None);
+        }
+        // If the locate had another ticker, that one no longer leads here. It may lead to a newer locate.
+        if let Some(old) = self.stocks[index] {
+            if self.locates.get(&old.symbol).copied() == Some(it.stock_locate()) {
+                self.locates.remove(&old.symbol);
+            }
+        }
+        let symbol = it.stock();
+        self.stocks[index] = Some(Stock {
+            symbol,
+            market_category: it.market_category(),
+            financial_status: it.financial_status(),
+            round_lot_size: it.round_lot_size(),
+            authenticity: it.authenticity(),
+            etp_flag: it.etp_flag(),
+        });
+        self.locates.insert(symbol, it.stock_locate());
+    }
+
+    pub fn stock(&self, stock_locate: u16) -> Option<Stock> {
+        let index = stock_locate as usize;
+        if index < self.stocks.len() { self.stocks[index] } else { None }
+    }
+
+    /// The locate of a ticker as a user types it, such as `AAPL`, with no padding.
+    pub fn locate(&self, ticker: &str) -> Option<u16> {
+        let symbol = padded(ticker.as_bytes())?;
+        self.locates.get(&symbol).copied()
+    }
+
+    /// How many tickers there are.
+    pub fn len(&self) -> usize {
+        self.locates.len()
+    }
+}
+
+/// A ticker as ITCH writes it, or `None` if it is empty or too long.
+#[total]
+fn padded(ticker: &[u8]) -> Option<[u8; 8]> {
+    if ticker.len() == 0 || ticker.len() > 8 {
+        return None;
+    }
+    let mut symbol = [b' '; 8];
+    for i in 0..ticker.len() {
+        symbol[i] = ticker[i];
+    }
+    Some(symbol)
+}

@@ -1,0 +1,103 @@
+use super::*;
+use crate::itch_writer::ItchWriter;
+use crate::parser::{Handler, Parser};
+
+#[derive(Drop)]
+struct Collector {
+    table: SymbolTable,
+}
+
+impl Handler for Collector {
+    fn on_stock_directory(&mut self, _offset: u64, it: StockDirectory<'_>) {
+        self.table.record(&it);
+    }
+}
+
+fn table_of(writer: &ItchWriter) -> SymbolTable {
+    let mut parser = Parser::with_capacity(Collector { table: SymbolTable::new() }, 4096);
+    let mut input: &[u8] = writer.bytes();
+    assert!(parser.parse(&mut input).is_ok());
+    let Collector { table } = parser.into_handler();
+    table
+}
+
+#[test]
+fn finds_a_stock_both_ways() {
+    let mut writer = ItchWriter::new();
+    writer.stock(7, *b"AAPL    ");
+    writer.stock_directory(100);
+    writer.stock(3, *b"BRK.A   ");
+    writer.stock_directory(1);
+    let table = table_of(&writer);
+
+    assert!(table.len() == 2);
+    assert!(table.locate("AAPL") == Some(7));
+    assert!(table.locate("BRK.A") == Some(3));
+    let stock = table.stock(3).unwrap();
+    assert!(stock.symbol == *b"BRK.A   ");
+    assert!(stock.round_lot_size == 1);
+    assert!(stock.market_category == b'Q');
+    assert!(stock.financial_status == b'N');
+    assert!(stock.authenticity == b'P');
+    assert!(stock.etp_flag == b'N');
+}
+
+#[test]
+fn knows_no_other_stock() {
+    let mut writer = ItchWriter::new();
+    writer.stock(7, *b"AAPL    ");
+    writer.stock_directory(100);
+    let table = table_of(&writer);
+    assert!(table.stock(0).is_none());
+    assert!(table.stock(6).is_none());
+    assert!(table.stock(8).is_none());
+    assert!(table.stock(65535).is_none());
+    assert!(table.locate("AAP").is_none());
+    assert!(table.locate("aapl").is_none());
+    assert!(table.locate("").is_none());
+    assert!(table.locate("AAPLAAPLA").is_none());
+}
+
+#[test]
+fn takes_the_latest_details() {
+    let mut writer = ItchWriter::new();
+    writer.stock(7, *b"AAPL    ");
+    writer.stock_directory(100);
+    writer.stock_directory(10);
+    let table = table_of(&writer);
+    assert!(table.len() == 1);
+    assert!(table.stock(7).unwrap().round_lot_size == 10);
+
+    writer.stock(7, *b"MSFT    ");
+    writer.stock_directory(100);
+    let table = table_of(&writer);
+    assert!(table.len() == 1);
+    assert!(table.locate("AAPL").is_none());
+    assert!(table.locate("MSFT") == Some(7));
+}
+
+/// A ticker that has moved to another locate stays there when its old locate gets a new ticker.
+#[test]
+fn follows_a_ticker_that_moves() {
+    let mut writer = ItchWriter::new();
+    writer.stock(7, *b"AAPL    ");
+    writer.stock_directory(100);
+    writer.stock(8, *b"AAPL    ");
+    writer.stock_directory(100);
+    writer.stock(7, *b"MSFT    ");
+    writer.stock_directory(100);
+    let table = table_of(&writer);
+    assert!(table.len() == 2);
+    assert!(table.locate("AAPL") == Some(8));
+    assert!(table.locate("MSFT") == Some(7));
+}
+
+#[test]
+fn takes_the_longest_ticker_and_locate() {
+    let mut writer = ItchWriter::new();
+    writer.stock(65535, *b"ABCDEFGH");
+    writer.stock_directory(100);
+    let table = table_of(&writer);
+    assert!(table.locate("ABCDEFGH") == Some(65535));
+    assert!(table.stock(65535).is_some());
+}

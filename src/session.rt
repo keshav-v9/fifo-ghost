@@ -1,0 +1,109 @@
+//! Where the trading day is, from system event (`S`) messages, and the auctions' trades.
+
+use crate::itch::{CrossTrade, StockDirectory, SystemEvent};
+use crate::parser::Handler;
+use crate::symbols::SymbolTable;
+
+#[cfg(test)]
+mod tests;
+
+/// The part of the day that the last system event began.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionState {
+    /// Nothing has been sent yet.
+    BeforeMessages,
+    /// `O`: messages have started, but Nasdaq takes no orders yet.
+    Messages,
+    /// `S`: system hours, before the market opens.
+    PreMarket,
+    /// `Q`: market hours.
+    Market,
+    /// `M`: the market has closed, and system hours go on.
+    PostMarket,
+    /// `E`: system hours are over.
+    AfterSystemHours,
+    /// `C`: no more messages.
+    AfterMessages,
+}
+
+impl SessionState {
+    /// The state that an event code begins, or `None` if ITCH 5.0 has no such code.
+    #[total]
+    pub fn from_event(event_code: u8) -> Option<SessionState> {
+        match event_code {
+            b'O' => Some(SessionState::Messages),
+            b'S' => Some(SessionState::PreMarket),
+            b'Q' => Some(SessionState::Market),
+            b'M' => Some(SessionState::PostMarket),
+            b'E' => Some(SessionState::AfterSystemHours),
+            b'C' => Some(SessionState::AfterMessages),
+            _ => None,
+        }
+    }
+
+    /// Whether the market is open, so that orders trade as they arrive. It is for the market as a whole: a
+    /// single stock may still be halted, or not have had its opening cross.
+    #[total]
+    pub fn is_continuous(self) -> bool {
+        match self {
+            SessionState::Market => true,
+            _ => false,
+        }
+    }
+}
+
+/// An auction's trade (`Q`). It says nothing of the displayed book, so it is only kept for analysis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cross {
+    pub timestamp: u64,
+    pub stock_locate: u16,
+    /// 0 if the auction had no trade.
+    pub shares: u64,
+    pub price: u32,
+    /// `O` for the open, `C` for the close, `H` for an IPO or a halted stock.
+    pub cross_type: u8,
+}
+
+/// Follows the day: its stocks, its session and its crosses.
+#[derive(Drop)]
+pub struct DayTracker {
+    pub symbols: SymbolTable,
+    pub session: SessionState,
+    pub crosses: Vec<Cross>,
+    /// How many system events had a code that ITCH 5.0 lacks. They leave the session as it was.
+    pub unknown_events: u64,
+}
+
+impl DayTracker {
+    pub fn new() -> DayTracker {
+        DayTracker {
+            symbols: SymbolTable::new(),
+            session: SessionState::BeforeMessages,
+            crosses: Vec::new(),
+            unknown_events: 0,
+        }
+    }
+}
+
+impl Handler for DayTracker {
+    fn on_system_event(&mut self, _offset: u64, it: SystemEvent<'_>) {
+        match SessionState::from_event(it.event_code()) {
+            Some(session) => self.session = session,
+            None => self.unknown_events = self.unknown_events.wrapping_add(1),
+        }
+    }
+
+    fn on_stock_directory(&mut self, _offset: u64, it: StockDirectory<'_>) {
+        self.symbols.record(&it);
+    }
+
+    fn on_cross_trade(&mut self, _offset: u64, it: CrossTrade<'_>) {
+        self.crosses.push(Cross {
+            timestamp: it.timestamp(),
+            stock_locate: it.stock_locate(),
+            shares: it.shares(),
+            price: it.price(),
+            cross_type: it.cross_type(),
+        });
+    }
+}

@@ -1,0 +1,70 @@
+use super::*;
+use crate::fixtures::{self, CLOSE, OPEN};
+use crate::itch_writer::ItchWriter;
+use crate::parser::Parser;
+
+fn track(bytes: &[u8]) -> DayTracker {
+    let mut parser = Parser::with_capacity(DayTracker::new(), 4096);
+    let mut input = bytes;
+    assert!(parser.parse(&mut input).is_ok());
+    parser.into_handler()
+}
+
+#[test]
+fn follows_the_day() {
+    let mut writer = ItchWriter::new();
+    assert!(track(writer.bytes()).session == SessionState::BeforeMessages);
+    let day = [
+        (b'O', SessionState::Messages),
+        (b'S', SessionState::PreMarket),
+        (b'Q', SessionState::Market),
+        (b'M', SessionState::PostMarket),
+        (b'E', SessionState::AfterSystemHours),
+        (b'C', SessionState::AfterMessages),
+    ];
+    for (code, state) in day {
+        writer.system_event(code);
+        let session = track(writer.bytes()).session;
+        assert!(session == state);
+        assert!(session.is_continuous() == (code == b'Q'));
+    }
+}
+
+#[test]
+fn is_not_continuous_before_any_event() {
+    assert!(!SessionState::BeforeMessages.is_continuous());
+}
+
+#[test]
+fn skips_an_unknown_event() {
+    let mut writer = ItchWriter::new();
+    writer.system_event(b'Q');
+    writer.system_event(b'?');
+    let tracker = track(writer.bytes());
+    assert!(tracker.session == SessionState::Market);
+    assert!(tracker.unknown_events == 1);
+}
+
+#[test]
+fn tracks_the_session_fixture() {
+    let tracker = track(&fixtures::session());
+    assert!(tracker.session == SessionState::AfterMessages);
+    assert!(tracker.symbols.len() == 2);
+    assert!(tracker.symbols.locate("AAPL") == Some(1));
+    assert!(tracker.symbols.locate("SPY") == Some(2));
+    assert!(tracker.crosses.len() == 2);
+    assert!(tracker.crosses[0] == Cross {
+        timestamp: OPEN,
+        stock_locate: 1,
+        shares: 5000,
+        price: 200_0200,
+        cross_type: b'O',
+    });
+    assert!(tracker.crosses[1] == Cross {
+        timestamp: CLOSE,
+        stock_locate: 2,
+        shares: 7000,
+        price: 300_0000,
+        cross_type: b'C',
+    });
+}
