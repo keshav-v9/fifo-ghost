@@ -3,6 +3,7 @@
 //! fifo-ghost: rebuilds Nasdaq's order book from TotalView-ITCH 5.0 messages and
 //! simulates a market maker's virtual quotes at their exact place in the FIFO queue.
 
+pub mod book_v1;
 pub mod endian;
 pub mod fixtures;
 pub mod itch;

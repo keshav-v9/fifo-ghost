@@ -1,0 +1,234 @@
+use super::*;
+use crate::fixtures;
+use crate::itch_writer::ItchWriter;
+use crate::parser::Parser;
+
+const LOCATE: u16 = 1;
+
+fn bid(price: u32) -> Place {
+    Place { stock_locate: LOCATE, side: Side::Bid, price }
+}
+
+fn ask(price: u32) -> Place {
+    Place { stock_locate: LOCATE, side: Side::Ask, price }
+}
+
+fn replay(bytes: &[u8]) -> BookBuilder {
+    let mut parser = Parser::with_capacity(BookBuilder::new(), 4096);
+    let mut input = bytes;
+    assert!(parser.parse(&mut input).is_ok());
+    parser.into_handler()
+}
+
+/// Whether a queue has just these orders, as a number and its shares, from the front. It checks the total and
+/// the sequence too, and that the index leads to each order.
+fn holds(book: &BookV1, place: Place, expected: &[(u64, u32)]) -> bool {
+    let Some(level) = book.level(place) else {
+        return expected.len() == 0;
+    };
+    if level.queue().len() != expected.len() {
+        return false;
+    }
+    let mut total: u64 = 0;
+    let mut last_seq: Option<u64> = None;
+    for i in 0..expected.len() {
+        let order = level.queue()[i];
+        if (order.order_ref, order.shares) != expected[i] {
+            return false;
+        }
+        if let Some(seq) = last_seq {
+            assert!(seq < order.seq);
+        }
+        last_seq = Some(order.seq);
+        total = total.wrapping_add(order.shares as u64);
+        assert!(book.place(order.order_ref) == Some(place));
+        assert!(book.order(order.order_ref) == Some(order));
+    }
+    level.total_shares() == total
+}
+
+fn best_prices(book: &BookV1, stock_locate: u16) -> (Option<u32>, Option<u32>) {
+    let bid = match book.best_bid(stock_locate) {
+        Some((price, _level)) => Some(price),
+        None => None,
+    };
+    let ask = match book.best_ask(stock_locate) {
+        Some((price, _level)) => Some(price),
+        None => None,
+    };
+    (bid, ask)
+}
+
+/// Orders 1, 2 and 3 in one queue, in that order.
+fn three_bids() -> BookV1 {
+    let mut book = BookV1::new();
+    assert!(book.add(1, bid(100), 10).is_ok());
+    assert!(book.add(2, bid(100), 20).is_ok());
+    assert!(book.add(3, bid(100), 30).is_ok());
+    book
+}
+
+#[test]
+fn is_empty_at_first() {
+    let book = BookV1::new();
+    assert!(book.len() == 0);
+    assert!(best_prices(&book, LOCATE) == (None, None));
+    assert!(book.level(bid(100)).is_none());
+    assert!(book.order(1).is_none());
+    assert!(book.depth(LOCATE, Side::Bid) == 0);
+}
+
+#[test]
+fn adds_at_the_back() {
+    let book = three_bids();
+    assert!(holds(&book, bid(100), &[(1, 10), (2, 20), (3, 30)]));
+    assert!(book.len() == 3);
+    assert!(book.order(1).unwrap().seq == 0);
+    assert!(book.order(3).unwrap().seq == 2);
+}
+
+#[test]
+fn finds_the_best_prices() {
+    let mut book = BookV1::new();
+    let places = [(1, bid(99)), (2, bid(101)), (3, bid(100)), (4, ask(104)), (5, ask(102)), (6, ask(103))];
+    for (order_ref, place) in places {
+        assert!(book.add(order_ref, place, 5).is_ok());
+    }
+    assert!(best_prices(&book, LOCATE) == (Some(101), Some(102)));
+    assert!(book.depth(LOCATE, Side::Bid) == 3);
+    assert!(book.delete(2).is_ok());
+    assert!(book.delete(5).is_ok());
+    assert!(best_prices(&book, LOCATE) == (Some(100), Some(103)));
+}
+
+/// Both keep the order's place, unlike a replace.
+#[test]
+fn reduces_in_place() {
+    let mut book = three_bids();
+    assert!(book.reduce(2, 5).is_ok());
+    assert!(holds(&book, bid(100), &[(1, 10), (2, 15), (3, 30)]));
+    assert!(book.reduce(2, 15).is_ok());
+    assert!(holds(&book, bid(100), &[(1, 10), (3, 30)]));
+    assert!(book.order(2).is_none());
+    assert!(book.len() == 2);
+}
+
+#[test]
+fn removes_an_empty_level() {
+    let mut book = three_bids();
+    assert!(book.delete(1).is_ok());
+    assert!(book.reduce(2, 20).is_ok());
+    assert!(book.delete(3).is_ok());
+    assert!(book.level(bid(100)).is_none());
+    assert!(book.depth(LOCATE, Side::Bid) == 0);
+    assert!(best_prices(&book, LOCATE) == (None, None));
+    assert!(book.len() == 0);
+}
+
+#[test]
+fn replaces_at_the_back() {
+    let mut book = three_bids();
+    assert!(book.replace(1, 4, 10, 100).is_ok());
+    assert!(holds(&book, bid(100), &[(2, 20), (3, 30), (4, 10)]));
+    assert!(book.order(1).is_none());
+
+    // The side is the original's.
+    assert!(book.replace(2, 5, 25, 99).is_ok());
+    assert!(holds(&book, bid(100), &[(3, 30), (4, 10)]));
+    assert!(holds(&book, bid(99), &[(5, 25)]));
+}
+
+#[test]
+fn keeps_stocks_and_sides_apart() {
+    let mut book = BookV1::new();
+    let other = Place { stock_locate: 2, side: Side::Bid, price: 100 };
+    assert!(book.add(1, bid(100), 10).is_ok());
+    assert!(book.add(2, ask(100), 20).is_ok());
+    assert!(book.add(3, other, 30).is_ok());
+    assert!(holds(&book, bid(100), &[(1, 10)]));
+    assert!(holds(&book, ask(100), &[(2, 20)]));
+    assert!(holds(&book, other, &[(3, 30)]));
+    assert!(best_prices(&book, 2) == (Some(100), None));
+}
+
+/// A refused message leaves the book as it was.
+#[test]
+fn refuses_bad_messages() {
+    let mut book = three_bids();
+    assert!(book.add(1, ask(200), 5) == Err(BookError::DuplicateOrder(1)));
+    assert!(book.add(4, ask(200), 0) == Err(BookError::NoShares(4)));
+    assert!(book.reduce(9, 5) == Err(BookError::UnknownOrder(9)));
+    assert!(book.reduce(1, 0) == Err(BookError::NoShares(1)));
+    assert!(book.reduce(1, 11) == Err(BookError::TooManyShares { order_ref: 1, shares: 11, left: 10 }));
+    assert!(book.delete(9) == Err(BookError::UnknownOrder(9)));
+    assert!(book.replace(9, 4, 5, 100) == Err(BookError::UnknownOrder(9)));
+    assert!(book.replace(1, 2, 5, 100) == Err(BookError::DuplicateOrder(2)));
+    assert!(book.replace(1, 4, 0, 100) == Err(BookError::NoShares(4)));
+    assert!(holds(&book, bid(100), &[(1, 10), (2, 20), (3, 30)]));
+    assert!(book.len() == 3);
+    assert!(best_prices(&book, LOCATE) == (Some(100), None));
+}
+
+/// Each type of message that changes a book, from bytes.
+#[test]
+fn applies_each_message() {
+    let mut writer = ItchWriter::new();
+    writer.add(1, b'B', 100, 50);
+    writer.add_mpid(2, b'B', 100, 50, *b"NITE");
+    writer.add(3, b'S', 100, 60);
+    writer.execute(1, 10, 1);
+    writer.execute_with_price(2, 20, 2, 55);
+    writer.cancel(1, 30);
+    writer.replace(3, 4, 70, 61);
+    assert!(holds(&replay(writer.bytes()).book, bid(50), &[(1, 60), (2, 80)]));
+    writer.delete(1);
+    let builder = replay(writer.bytes());
+    assert!(builder.refusals == 0);
+    assert!(holds(&builder.book, bid(50), &[(2, 80)]));
+    assert!(holds(&builder.book, ask(61), &[(4, 70)]));
+    assert!(builder.book.level(ask(60)).is_none());
+}
+
+#[test]
+fn keeps_the_first_refusal() {
+    let mut writer = ItchWriter::new();
+    writer.add(1, b'B', 100, 50);
+    let offset = writer.bytes().len() as u64;
+    writer.add(2, b'X', 100, 50);
+    writer.delete(7);
+    writer.delete(1);
+    let builder = replay(writer.bytes());
+    assert!(builder.refusals == 2);
+    assert!(builder.first_refusal == Some(Refusal { offset, error: BookError::BadSide(b'X') }));
+    // Later messages still count.
+    assert!(builder.book.len() == 0);
+}
+
+// What `tests/fixtures/README.md` says.
+
+#[test]
+fn rebuilds_the_queue_fixture() {
+    let builder = replay(&fixtures::queue());
+    assert!(builder.refusals == 0);
+    assert!(holds(&builder.book, bid(100_0000), &[(2, 150), (3, 300)]));
+    assert!(builder.book.len() == 2);
+}
+
+#[test]
+fn rebuilds_the_replace_fixture() {
+    let builder = replay(&fixtures::replace());
+    assert!(builder.refusals == 0);
+    assert!(holds(&builder.book, bid(99_9900), &[(5, 100)]));
+    assert!(holds(&builder.book, ask(100_0100), &[(3, 300), (6, 300)]));
+    assert!(builder.book.level(ask(100_0200)).is_none());
+    assert!(builder.book.len() == 3);
+}
+
+#[test]
+fn rebuilds_the_session_fixture() {
+    let builder = replay(&fixtures::session());
+    assert!(builder.refusals == 0);
+    assert!(best_prices(&builder.book, 1) == (Some(200_0000), None));
+    assert!(best_prices(&builder.book, 2) == (Some(300_0000), None));
+    assert!(builder.book.len() == 2);
+}
