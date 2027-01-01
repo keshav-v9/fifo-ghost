@@ -1,0 +1,248 @@
+use super::*;
+use crate::itch::LENGTHS;
+
+/// Keeps each frame's offset and type, and a few fields that show each view got its own message.
+#[derive(Drop)]
+struct Recorder {
+    seen: Vec<(u64, u8)>,
+    /// The offsets that the methods for a type got, with a byte for the method.
+    typed: Vec<(u64, u8)>,
+    last_ref: u64,
+}
+
+impl Recorder {
+    fn new() -> Recorder {
+        Recorder { seen: Vec::new(), typed: Vec::new(), last_ref: 0 }
+    }
+}
+
+impl Handler for Recorder {
+    fn on_message(&mut self, offset: u64, message: &[u8]) {
+        self.seen.push((offset, message[0]));
+    }
+    fn on_system_event(&mut self, offset: u64, _message: SystemEvent<'_>) {
+        self.typed.push((offset, b'S'));
+    }
+    fn on_stock_directory(&mut self, offset: u64, _message: StockDirectory<'_>) {
+        self.typed.push((offset, b'R'));
+    }
+    fn on_add(&mut self, offset: u64, message: AddOrder<'_>) {
+        self.typed.push((offset, b'A'));
+        self.last_ref = message.order_ref();
+    }
+    fn on_add_mpid(&mut self, offset: u64, _message: AddOrderMpid<'_>) {
+        self.typed.push((offset, b'F'));
+    }
+    fn on_executed(&mut self, offset: u64, _message: OrderExecuted<'_>) {
+        self.typed.push((offset, b'E'));
+    }
+    fn on_executed_with_price(&mut self, offset: u64, _message: OrderExecutedWithPrice<'_>) {
+        self.typed.push((offset, b'C'));
+    }
+    fn on_cancel(&mut self, offset: u64, _message: OrderCancel<'_>) {
+        self.typed.push((offset, b'X'));
+    }
+    fn on_delete(&mut self, offset: u64, message: OrderDelete<'_>) {
+        self.typed.push((offset, b'D'));
+        self.last_ref = message.order_ref();
+    }
+    fn on_replace(&mut self, offset: u64, _message: OrderReplace<'_>) {
+        self.typed.push((offset, b'U'));
+    }
+    fn on_trade(&mut self, offset: u64, _message: Trade<'_>) {
+        self.typed.push((offset, b'P'));
+    }
+    fn on_cross_trade(&mut self, offset: u64, _message: CrossTrade<'_>) {
+        self.typed.push((offset, b'Q'));
+    }
+}
+
+/// Gives at most `step` bytes at each read, as a slow pipe may.
+struct Trickle<'a> {
+    bytes: &'a [u8],
+    step: usize,
+}
+
+impl Read for Trickle<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let count = self.step.min(buffer.len()).min(self.bytes.len());
+        buffer[..count].copy_from_slice(&self.bytes[..count]);
+        self.bytes = &self.bytes[count..];
+        Ok(count)
+    }
+}
+
+/// The types with a view, in the order that `all_types` has them.
+const VIEWED: [u8; 11] = *b"SRAFECXDUPQ";
+
+/// Appends a frame of this type with its right length. Its other bytes are `fill`.
+fn push_frame(stream: &mut Vec<u8>, kind: u8, fill: u8) {
+    let length = expected_length(kind).unwrap();
+    stream.push(0);
+    stream.push(length as u8);
+    stream.push(kind);
+    for _ in 1..length {
+        stream.push(fill);
+    }
+}
+
+fn all_types() -> Vec<u8> {
+    let mut stream = Vec::new();
+    for kind in VIEWED {
+        push_frame(&mut stream, kind, 7);
+    }
+    stream
+}
+
+fn is_frame_error(result: Result<Summary, ParseError>, offset: u64, fault: Fault) -> bool {
+    match result {
+        Err(ParseError::Frame(error)) => error == FrameError { offset, fault },
+        _ => false,
+    }
+}
+
+fn is_ok(result: Result<Summary, ParseError>, bytes: usize, has_end_marker: bool) -> bool {
+    match result {
+        Ok(summary) => summary == Summary { bytes: bytes as u64, has_end_marker },
+        Err(_) => false,
+    }
+}
+
+#[test]
+fn parses_an_empty_stream() {
+    let mut parser = Parser::with_capacity(CountingHandler::new(), 64);
+    let mut input: &[u8] = &[];
+    assert!(is_ok(parser.parse(&mut input), 0, false));
+    assert!(parser.handler().total() == 0);
+}
+
+#[test]
+fn stops_at_the_end_of_the_session() {
+    let mut stream = all_types();
+    stream.push(0);
+    stream.push(0);
+    let end = stream.len();
+
+    let mut parser = Parser::with_capacity(CountingHandler::new(), 64);
+    let mut input: &[u8] = &stream;
+    assert!(is_ok(parser.parse(&mut input), end, true));
+    assert!(parser.handler().total() == 11);
+
+    // Nothing after it is read as a frame.
+    stream.push(0xff);
+    let mut parser = Parser::with_capacity(CountingHandler::new(), 4096);
+    let mut input: &[u8] = &stream;
+    assert!(is_ok(parser.parse(&mut input), end, true));
+    assert!(parser.handler().total() == 11);
+}
+
+#[test]
+fn calls_the_method_for_each_type() {
+    let stream = all_types();
+    let mut parser = Parser::with_capacity(Recorder::new(), 4096);
+    let mut input: &[u8] = &stream;
+    assert!(is_ok(parser.parse(&mut input), stream.len(), false));
+
+    let recorder = parser.into_handler();
+    assert!(recorder.seen.len() == 11);
+    assert!(recorder.seen == recorder.typed);
+    let mut offset: usize = 0;
+    for i in 0..11 {
+        assert!(recorder.seen[i] == (offset as u64, VIEWED[i]));
+        offset += 2 + expected_length(VIEWED[i]).unwrap();
+    }
+    assert!(recorder.last_ref == 0x0707_0707_0707_0707);
+}
+
+/// However the reads and the buffer cut the frames, the handler sees the same.
+#[test]
+fn joins_frames_split_across_refills() {
+    let mut stream = Vec::new();
+    for fill in 0..5u8 {
+        push_frame(&mut stream, b'I', fill);
+        push_frame(&mut stream, b'A', fill);
+        push_frame(&mut stream, b'D', fill);
+    }
+    for capacity in [0, MAX_FRAME, MAX_FRAME + 1, 64, 101, 4096] {
+        for step in [1, 2, 3, 50, 4096] {
+            let mut parser = Parser::with_capacity(Recorder::new(), capacity);
+            let mut input = Trickle { bytes: &stream, step };
+            assert!(is_ok(parser.parse(&mut input), stream.len(), false));
+            let recorder = parser.into_handler();
+            assert!(recorder.seen.len() == 15);
+            assert!(recorder.typed.len() == 10);
+            assert!(recorder.seen[14] == (stream.len() as u64 - 21, b'D'));
+            assert!(recorder.last_ref == 0x0404_0404_0404_0404);
+        }
+    }
+}
+
+#[test]
+fn counts_types_without_a_view() {
+    let mut stream = Vec::new();
+    push_frame(&mut stream, b'H', 0);
+    push_frame(&mut stream, b'H', 0);
+    push_frame(&mut stream, b'D', 0);
+    let mut parser = Parser::with_capacity(CountingHandler::new(), 64);
+    let mut input: &[u8] = &stream;
+    assert!(is_ok(parser.parse(&mut input), stream.len(), false));
+    assert!(parser.handler().count(b'H') == 2);
+    assert!(parser.handler().count(b'D') == 1);
+    assert!(parser.handler().count(b'A') == 0);
+    assert!(parser.handler().total() == 3);
+}
+
+/// A second file starts again at offset 0, in the same buffer.
+#[test]
+fn parses_again_with_the_same_buffer() {
+    let stream = all_types();
+    let mut parser = Parser::with_capacity(CountingHandler::new(), 64);
+    for _ in 0..2 {
+        let mut input: &[u8] = &stream;
+        assert!(is_ok(parser.parse(&mut input), stream.len(), false));
+    }
+    assert!(parser.handler().total() == 22);
+}
+
+#[test]
+fn reports_a_truncated_frame() {
+    let mut stream = Vec::new();
+    push_frame(&mut stream, b'D', 1);
+    let whole = stream.len();
+    push_frame(&mut stream, b'A', 1);
+    // Cut in the prefix, just before the type byte, just after it, and a byte before the end.
+    for cut in [1, 2, 3, 37] {
+        let mut parser = Parser::with_capacity(CountingHandler::new(), 64);
+        let mut input: &[u8] = &stream[..whole + cut];
+        assert!(is_frame_error(parser.parse(&mut input), whole as u64, Fault::Truncated));
+        assert!(parser.handler().total() == 1);
+    }
+}
+
+#[test]
+fn reports_an_unknown_type() {
+    let mut stream = Vec::new();
+    push_frame(&mut stream, b'D', 1);
+    let whole = stream.len() as u64;
+    stream.extend_from_slice(&[0, 1, b'Z']);
+    let mut parser = Parser::with_capacity(CountingHandler::new(), 64);
+    let mut input: &[u8] = &stream;
+    assert!(is_frame_error(parser.parse(&mut input), whole, Fault::UnknownType(b'Z')));
+}
+
+/// The length is far past the buffer's size, so waiting for the whole frame would never end.
+#[test]
+fn reports_a_wrong_length() {
+    let mut parser = Parser::with_capacity(CountingHandler::new(), 64);
+    let mut input: &[u8] = &[0xff, 0xff, b'D', 0, 0];
+    assert!(is_frame_error(parser.parse(&mut input), 0, Fault::WrongLength(0xffff)));
+}
+
+#[test]
+fn has_room_for_the_longest_frame() {
+    let mut longest: usize = 0;
+    for length in LENGTHS {
+        longest = longest.max(length as usize);
+    }
+    assert!(PREFIX + longest == MAX_FRAME);
+}

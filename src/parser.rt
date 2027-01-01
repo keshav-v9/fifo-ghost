@@ -1,0 +1,272 @@
+//! Streams an ITCH 5.0 file through one buffer, and calls a handler for each message.
+//!
+//! Nasdaq's files are in its BinaryFILE format. Each message is framed by a 2-byte big-endian length, and a
+//! length of 0 ends the session. A day is 8-13 GB, so the file is never in memory as a whole: a frame that the
+//! buffer's end cuts is moved to the front before the next read.
+
+use std::fs::File;
+use std::io::{self, ErrorKind, Read};
+
+use crate::endian::be16;
+use crate::itch::{
+    AddOrder, AddOrderMpid, CrossTrade, OrderCancel, OrderDelete, OrderExecuted, OrderExecutedWithPrice,
+    OrderReplace, StockDirectory, SystemEvent, Trade, expected_length,
+};
+
+mod handlers;
+#[cfg(test)]
+mod tests;
+
+pub use handlers::{CountingHandler, NullHandler};
+
+/// The bytes of the length that comes before each message.
+const PREFIX: usize = 2;
+
+/// No frame is longer: 2 bytes of length, and the 50 of a net order imbalance (`I`).
+pub const MAX_FRAME: usize = 52;
+
+/// A good size for the buffer. Each read then takes far longer than the system call itself.
+pub const DEFAULT_CAPACITY: usize = 64 << 20;
+
+/// What to do with each message. A method that isn't written does nothing.
+///
+/// `offset` is where the message's frame starts in the file, for error reports.
+pub trait Handler {
+    /// Called for every message, before the method for its type. It is the only one that is called for a type
+    /// with no view.
+    #[total]
+    #[inline(always)]
+    fn on_message(&mut self, _offset: u64, _message: &[u8]) {}
+
+    #[total]
+    #[inline(always)]
+    fn on_system_event(&mut self, _offset: u64, _message: SystemEvent<'_>) {}
+
+    #[total]
+    #[inline(always)]
+    fn on_stock_directory(&mut self, _offset: u64, _message: StockDirectory<'_>) {}
+
+    #[total]
+    #[inline(always)]
+    fn on_add(&mut self, _offset: u64, _message: AddOrder<'_>) {}
+
+    #[total]
+    #[inline(always)]
+    fn on_add_mpid(&mut self, _offset: u64, _message: AddOrderMpid<'_>) {}
+
+    #[total]
+    #[inline(always)]
+    fn on_executed(&mut self, _offset: u64, _message: OrderExecuted<'_>) {}
+
+    #[total]
+    #[inline(always)]
+    fn on_executed_with_price(&mut self, _offset: u64, _message: OrderExecutedWithPrice<'_>) {}
+
+    #[total]
+    #[inline(always)]
+    fn on_cancel(&mut self, _offset: u64, _message: OrderCancel<'_>) {}
+
+    #[total]
+    #[inline(always)]
+    fn on_delete(&mut self, _offset: u64, _message: OrderDelete<'_>) {}
+
+    #[total]
+    #[inline(always)]
+    fn on_replace(&mut self, _offset: u64, _message: OrderReplace<'_>) {}
+
+    #[total]
+    #[inline(always)]
+    fn on_trade(&mut self, _offset: u64, _message: Trade<'_>) {}
+
+    #[total]
+    #[inline(always)]
+    fn on_cross_trade(&mut self, _offset: u64, _message: CrossTrade<'_>) {}
+}
+
+/// What is wrong with a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// The file ends inside the frame.
+    Truncated,
+    /// ITCH 5.0 has no message with this type byte.
+    UnknownType(u8),
+    /// The prefix gives this length, which isn't that of the message's type.
+    WrongLength(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameError {
+    /// Where the frame starts in the file.
+    pub offset: u64,
+    pub fault: Fault,
+}
+
+/// Why parsing stopped early. The handler has seen every message before that point.
+#[derive(Drop)]
+pub enum ParseError {
+    Io(io::Error),
+    Frame(FrameError),
+}
+
+/// What was read, if nothing was wrong with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Summary {
+    /// The size of all the frames, with the one that ends the session.
+    pub bytes: u64,
+    /// Whether the empty frame that ends a session was there. Nasdaq's specification says that a file without it
+    /// is incomplete, but its own sample days have none, so go by their last system event (`C`) instead.
+    pub has_end_marker: bool,
+}
+
+/// How far `walk` came.
+#[derive(Clone, Copy)]
+struct Walked {
+    /// The size of the whole frames. What follows them is the start of another.
+    taken: usize,
+    has_ended: bool,
+}
+
+/// A handler and the buffer that files are read into, which is allocated once.
+#[derive(Drop)]
+pub struct Parser<H> {
+    handler: H,
+    buffer: Vec<u8>,
+}
+
+impl<H: Handler> Parser<H> {
+    pub fn new(handler: H) -> Parser<H> {
+        Parser::with_capacity(handler, DEFAULT_CAPACITY)
+    }
+
+    /// `capacity` is the buffer's size in bytes. One below `MAX_FRAME` is raised to it, so that each frame fits.
+    pub fn with_capacity(handler: H, capacity: usize) -> Parser<H> {
+        let capacity = if capacity < MAX_FRAME { MAX_FRAME } else { capacity };
+        Parser { handler, buffer: vec![0; capacity] }
+    }
+
+    pub fn handler(&self) -> &H {
+        &self.handler
+    }
+
+    pub fn into_handler(self) -> H {
+        let Parser { handler, buffer: _ } = self;
+        handler
+    }
+
+    /// Parses a decompressed file.
+    #[partial]
+    #[unconfined]
+    pub fn parse_file(&mut self, path: &str) -> Result<Summary, ParseError> {
+        match File::open(path) {
+            Ok(mut file) => self.parse(&mut file),
+            Err(error) => Err(ParseError::Io(error)),
+        }
+    }
+
+    /// Parses all of `input`, up to its end or the session's.
+    pub fn parse<R: Read>(&mut self, input: &mut R) -> Result<Summary, ParseError> {
+        // The buffer holds `filled` bytes, and the first of them is at `start` in the file.
+        let mut start: u64 = 0;
+        let mut filled: usize = 0;
+        'reads: loop {
+            let room = self.buffer.len() - filled;
+            let count = match input.read(&mut self.buffer[filled..]) {
+                // `Read` promises no more than this, and a bad reader mustn't take us out of bounds.
+                Ok(count) => if count < room { count } else { room },
+                Err(error) => {
+                    if error.kind() == ErrorKind::Interrupted {
+                        continue 'reads;
+                    }
+                    return Err(ParseError::Io(error));
+                }
+            };
+            if count == 0 {
+                if filled > 0 {
+                    return Err(ParseError::Frame(FrameError { offset: start, fault: Fault::Truncated }));
+                }
+                return Ok(Summary { bytes: start, has_end_marker: false });
+            }
+            filled += count;
+
+            let walked = match walk(&self.buffer[..filled], start, &mut self.handler) {
+                Ok(walked) => walked,
+                Err(error) => return Err(ParseError::Frame(error)),
+            };
+            start = start.wrapping_add(walked.taken as u64);
+            if walked.has_ended {
+                return Ok(Summary { bytes: start, has_end_marker: true });
+            }
+            self.buffer.copy_within(walked.taken..filled, 0);
+            filled -= walked.taken;
+        }
+    }
+}
+
+/// Handles each whole frame in `bytes`, which start at `start` in the file.
+///
+/// A frame's length and type are checked as soon as they are there. So a bad length is an error at once, and
+/// never a wait for a frame that is larger than the buffer.
+#[total]
+fn walk<H: Handler>(bytes: &[u8], start: u64, handler: &mut H) -> Result<Walked, FrameError>
+    ensures { (walked : _) → result ≡ Ok walked → walked.taken ≤ length bytes.now }
+{
+    let mut at: usize = 0;
+    'frames: while bytes.len() - at > PREFIX {
+        let offset = start.wrapping_add(at as u64);
+        let length = be16(bytes, at) as usize;
+        if length == 0 {
+            return Ok(Walked { taken: at + PREFIX, has_ended: true });
+        }
+        let kind = bytes[at + PREFIX];
+        match expected_length(kind) {
+            None => return Err(FrameError { offset, fault: Fault::UnknownType(kind) }),
+            Some(expected) => {
+                if length != expected {
+                    return Err(FrameError { offset, fault: Fault::WrongLength(length) });
+                }
+            }
+        }
+        if bytes.len() - at - PREFIX < length {
+            break 'frames;
+        }
+        dispatch(kind, &bytes[at + PREFIX..at + PREFIX + length], offset, handler);
+        at += PREFIX + length;
+    }
+
+    // The session's end is the one frame with no type byte, so the loop misses it where nothing follows.
+    if bytes.len() - at == PREFIX && be16(bytes, at) == 0 {
+        return Ok(Walked { taken: at + PREFIX, has_ended: true });
+    }
+    Ok(Walked { taken: at, has_ended: false })
+}
+
+/// Calls a handler's method with a message's view. `walk` has checked its length, so there always is one.
+macro_rules! pass {
+    ($View:ident, $message:ident, $offset:ident, $handler:ident, $method:ident) => {
+        if let Some(view) = $View::new($message) {
+            $handler.$method($offset, view);
+        }
+    };
+}
+
+/// `kind` is the message's first byte.
+#[total]
+#[inline(always)]
+fn dispatch<H: Handler>(kind: u8, message: &[u8], offset: u64, handler: &mut H) {
+    handler.on_message(offset, message);
+    // The commonest types of a trading day come first.
+    match kind {
+        b'A' => pass!(AddOrder, message, offset, handler, on_add),
+        b'D' => pass!(OrderDelete, message, offset, handler, on_delete),
+        b'U' => pass!(OrderReplace, message, offset, handler, on_replace),
+        b'E' => pass!(OrderExecuted, message, offset, handler, on_executed),
+        b'X' => pass!(OrderCancel, message, offset, handler, on_cancel),
+        b'F' => pass!(AddOrderMpid, message, offset, handler, on_add_mpid),
+        b'P' => pass!(Trade, message, offset, handler, on_trade),
+        b'C' => pass!(OrderExecutedWithPrice, message, offset, handler, on_executed_with_price),
+        b'Q' => pass!(CrossTrade, message, offset, handler, on_cross_trade),
+        b'R' => pass!(StockDirectory, message, offset, handler, on_stock_directory),
+        b'S' => pass!(SystemEvent, message, offset, handler, on_system_event),
+        _ => {}
+    }
+}

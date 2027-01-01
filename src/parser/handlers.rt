@@ -1,0 +1,49 @@
+//! The two simplest handlers.
+
+use crate::parser::Handler;
+
+/// Ignores every message, so a benchmark with it times only the parser.
+#[derive(Clone, Copy)]
+pub struct NullHandler;
+
+impl Handler for NullHandler {}
+
+/// Counts the messages of each type, with those that have no view.
+#[derive(Clone, Copy)]
+pub struct CountingHandler {
+    counts: [u64; 256],
+}
+
+impl CountingHandler {
+    #[total]
+    pub fn new() -> CountingHandler {
+        CountingHandler { counts: [0; 256] }
+    }
+
+    /// How many messages began with this type byte.
+    #[total]
+    pub fn count(&self, kind: u8) -> u64 {
+        self.counts[kind as usize]
+    }
+
+    /// How many messages there were.
+    #[total]
+    pub fn total(&self) -> u64 {
+        let mut total: u64 = 0;
+        for count in self.counts {
+            total = total.wrapping_add(count);
+        }
+        total
+    }
+}
+
+impl Handler for CountingHandler {
+    #[total]
+    #[inline(always)]
+    fn on_message(&mut self, _offset: u64, message: &[u8]) {
+        if message.len() > 0 {
+            let kind = message[0] as usize;
+            self.counts[kind] = self.counts[kind].wrapping_add(1);
+        }
+    }
+}
