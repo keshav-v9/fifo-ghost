@@ -1,0 +1,95 @@
+//! Three small ITCH files whose books are known. `tests/fixtures/README.md` says what each must lead to, and
+//! `tools/write_fixture` writes them there.
+
+use crate::itch_writer::ItchWriter;
+
+/// 09:30:00, in nanoseconds since midnight.
+pub const OPEN: u64 = 34_200_000_000_000;
+
+/// 16:00:00, in nanoseconds since midnight.
+pub const CLOSE: u64 = 57_600_000_000_000;
+
+/// One price level: what each message does to a queue.
+pub fn queue() -> Vec<u8> {
+    let mut writer = ItchWriter::new();
+    writer.at(OPEN);
+    writer.stock_directory(100);
+    writer.add(1, b'B', 100, 100_0000);
+    writer.at(OPEN + 1);
+    writer.add(2, b'B', 200, 100_0000);
+    writer.at(OPEN + 2);
+    writer.add_mpid(3, b'B', 300, 100_0000, *b"NITE");
+    // A partial execution and a partial cancel both keep an order's place.
+    writer.at(OPEN + 3);
+    writer.execute(1, 40, 1001);
+    writer.at(OPEN + 4);
+    writer.cancel(2, 50);
+    // The last of order 1 trades, so order 2 is now first.
+    writer.at(OPEN + 5);
+    writer.execute(1, 60, 1002);
+    writer.end_session();
+    writer.into_bytes()
+}
+
+/// Both sides of a book: replaces, a delete, and an execution at another price.
+pub fn replace() -> Vec<u8> {
+    let mut writer = ItchWriter::new();
+    writer.at(OPEN);
+    writer.stock_directory(100);
+    writer.add(1, b'B', 100, 99_9900);
+    writer.add(2, b'B', 100, 99_9900);
+    writer.add(3, b'S', 500, 100_0100);
+    writer.add(4, b'S', 400, 100_0200);
+    // The same price, but order 5 goes to the back of the queue.
+    writer.at(OPEN + 1);
+    writer.replace(1, 5, 100, 99_9900);
+    // Another price, which leaves nothing at 100.02.
+    writer.at(OPEN + 2);
+    writer.replace(4, 6, 300, 100_0100);
+    writer.at(OPEN + 3);
+    writer.execute_with_price(3, 200, 1001, 100_0000);
+    writer.at(OPEN + 4);
+    writer.delete(2);
+    writer.end_session();
+    writer.into_bytes()
+}
+
+/// A whole day of two stocks, with both auctions and a trade against a hidden order.
+pub fn session() -> Vec<u8> {
+    let mut writer = ItchWriter::new();
+    writer.at(11_000_000_000_000);
+    writer.system_event(b'O');
+    writer.stock(1, *b"AAPL    ");
+    writer.stock_directory(100);
+    writer.stock(2, *b"SPY     ");
+    writer.stock_directory(100);
+    writer.at(14_400_000_000_000);
+    writer.system_event(b'S');
+
+    writer.stock(1, *b"AAPL    ");
+    writer.add(10, b'B', 100, 200_0000);
+    writer.add(11, b'S', 100, 200_0500);
+    writer.stock(2, *b"SPY     ");
+    writer.add(20, b'B', 1000, 300_0000);
+    writer.add(21, b'S', 1000, 300_0100);
+
+    writer.at(OPEN);
+    writer.system_event(b'Q');
+    writer.stock(1, *b"AAPL    ");
+    writer.cross_trade(5000, 200_0200, 1, b'O');
+    writer.at(OPEN + 1_000);
+    writer.execute(11, 100, 2);
+    writer.stock(2, *b"SPY     ");
+    writer.trade(50, 300_0050, 3);
+
+    writer.at(CLOSE);
+    writer.system_event(b'M');
+    writer.cross_trade(7000, 300_0000, 4, b'C');
+    writer.delete(21);
+    writer.at(72_000_000_000_000);
+    writer.system_event(b'E');
+    writer.at(72_300_000_000_000);
+    writer.system_event(b'C');
+    writer.end_session();
+    writer.into_bytes()
+}

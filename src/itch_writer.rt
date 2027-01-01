@@ -1,0 +1,204 @@
+//! Writes ITCH 5.0 files, so that a test can build the exact stream it needs.
+//!
+//! `analysis/fifo_ghost_analysis/fixtures.py` is this in Python. Keep the two in step.
+
+#[cfg(test)]
+mod tests;
+
+/// Appends framed messages to a buffer.
+///
+/// Each message is about the stock that `stock` chose last and happens at the time that `at` set last. What the
+/// engine never reads, such as tracking numbers, is 0.
+#[derive(Drop)]
+pub struct ItchWriter {
+    bytes: Vec<u8>,
+    stock_locate: u16,
+    symbol: [u8; 8],
+    timestamp: u64,
+}
+
+impl ItchWriter {
+    /// It starts at midnight, with stock 1, named `TEST`.
+    #[total]
+    pub fn new() -> ItchWriter {
+        ItchWriter { bytes: Vec::new(), stock_locate: 1, symbol: *b"TEST    ", timestamp: 0 }
+    }
+
+    /// The file so far.
+    #[total]
+    pub fn bytes(&self) -> &[u8]
+        ensures { result.now ≡ self.now.bytes }
+    {
+        &self.bytes
+    }
+
+    #[total]
+    pub fn into_bytes(self) -> Vec<u8>
+        ensures { result ≡ self.bytes }
+    {
+        let ItchWriter { bytes, stock_locate: _, symbol: _, timestamp: _ } = self;
+        bytes
+    }
+
+    /// Sets the time of later messages, in nanoseconds since midnight. ITCH has only 48 bits for it, so higher
+    /// ones are lost.
+    #[total]
+    pub fn at(&mut self, timestamp: u64) {
+        self.timestamp = timestamp;
+    }
+
+    /// Sets the stock of later messages. `symbol` is padded on the right with spaces.
+    #[total]
+    pub fn stock(&mut self, stock_locate: u16, symbol: [u8; 8]) {
+        self.stock_locate = stock_locate;
+        self.symbol = symbol;
+    }
+
+    /// `S`. It is about no stock, so its locate is 0.
+    #[total]
+    pub fn system_event(&mut self, event_code: u8) {
+        self.begin(b'S', 12, 0);
+        self.bytes.push(event_code);
+    }
+
+    /// `R`, for an ordinary live stock on the Global Select market.
+    #[total]
+    pub fn stock_directory(&mut self, round_lot_size: u32) {
+        self.begin(b'R', 39, self.stock_locate);
+        self.bytes.extend_from_slice(&self.symbol);
+        // The market category and the financial status.
+        self.bytes.extend_from_slice(b"QN");
+        self.put32(round_lot_size);
+        // Any lot size, a common stock with no sub-type, live, no short sale threshold, no IPO, tier 1, no ETP.
+        self.bytes.extend_from_slice(b"NCZ PNN1N");
+        // The leverage factor, and that it isn't inverse.
+        self.put32(0);
+        self.bytes.push(b'N');
+    }
+
+    /// `A`
+    #[total]
+    pub fn add(&mut self, order_ref: u64, side: u8, shares: u32, price: u32) {
+        self.begin(b'A', 36, self.stock_locate);
+        self.put_order(order_ref, side, shares, price);
+    }
+
+    /// `F`
+    #[total]
+    pub fn add_mpid(&mut self, order_ref: u64, side: u8, shares: u32, price: u32, attribution: [u8; 4]) {
+        self.begin(b'F', 40, self.stock_locate);
+        self.put_order(order_ref, side, shares, price);
+        self.bytes.extend_from_slice(&attribution);
+    }
+
+    /// `E`
+    #[total]
+    pub fn execute(&mut self, order_ref: u64, shares: u32, match_number: u64) {
+        self.begin(b'E', 31, self.stock_locate);
+        self.put64(order_ref);
+        self.put32(shares);
+        self.put64(match_number);
+    }
+
+    /// `C`, printable
+    #[total]
+    pub fn execute_with_price(&mut self, order_ref: u64, shares: u32, match_number: u64, price: u32) {
+        self.begin(b'C', 36, self.stock_locate);
+        self.put64(order_ref);
+        self.put32(shares);
+        self.put64(match_number);
+        self.bytes.push(b'Y');
+        self.put32(price);
+    }
+
+    /// `X`. `shares` is how many to remove.
+    #[total]
+    pub fn cancel(&mut self, order_ref: u64, shares: u32) {
+        self.begin(b'X', 23, self.stock_locate);
+        self.put64(order_ref);
+        self.put32(shares);
+    }
+
+    /// `D`
+    #[total]
+    pub fn delete(&mut self, order_ref: u64) {
+        self.begin(b'D', 19, self.stock_locate);
+        self.put64(order_ref);
+    }
+
+    /// `U`
+    #[total]
+    pub fn replace(&mut self, original_order_ref: u64, new_order_ref: u64, shares: u32, price: u32) {
+        self.begin(b'U', 35, self.stock_locate);
+        self.put64(original_order_ref);
+        self.put64(new_order_ref);
+        self.put32(shares);
+        self.put32(price);
+    }
+
+    /// `P`. Nasdaq sends order number 0 and side `B`.
+    #[total]
+    pub fn trade(&mut self, shares: u32, price: u32, match_number: u64) {
+        self.begin(b'P', 44, self.stock_locate);
+        self.put_order(0, b'B', shares, price);
+        self.put64(match_number);
+    }
+
+    /// `Q`
+    #[total]
+    pub fn cross_trade(&mut self, shares: u64, price: u32, match_number: u64, cross_type: u8) {
+        self.begin(b'Q', 40, self.stock_locate);
+        self.put64(shares);
+        self.bytes.extend_from_slice(&self.symbol);
+        self.put32(price);
+        self.put64(match_number);
+        self.bytes.push(cross_type);
+    }
+
+    /// The empty frame that ends a session.
+    #[total]
+    pub fn end_session(&mut self) {
+        self.put16(0);
+    }
+
+    /// The prefix and the header that all messages share. `length` is the message's, without the prefix.
+    #[total]
+    fn begin(&mut self, kind: u8, length: u16, stock_locate: u16) {
+        self.put16(length);
+        self.bytes.push(kind);
+        self.put16(stock_locate);
+        // The tracking number.
+        self.put16(0);
+        self.put48(self.timestamp);
+    }
+
+    /// The part that `A`, `F` and `P` share.
+    #[total]
+    fn put_order(&mut self, order_ref: u64, side: u8, shares: u32, price: u32) {
+        self.put64(order_ref);
+        self.bytes.push(side);
+        self.put32(shares);
+        self.bytes.extend_from_slice(&self.symbol);
+        self.put32(price);
+    }
+
+    #[total]
+    fn put16(&mut self, value: u16) {
+        self.bytes.extend_from_slice(&value.to_be_bytes());
+    }
+
+    #[total]
+    fn put32(&mut self, value: u32) {
+        self.bytes.extend_from_slice(&value.to_be_bytes());
+    }
+
+    #[total]
+    fn put48(&mut self, value: u64) {
+        self.bytes.extend_from_slice(&value.to_be_bytes()[2..]);
+    }
+
+    #[total]
+    fn put64(&mut self, value: u64) {
+        self.bytes.extend_from_slice(&value.to_be_bytes());
+    }
+}

@@ -1,0 +1,31 @@
+#![dialect(Rust)]
+
+//! Writes the golden fixture files into a folder: `write_fixture DIR`.
+
+use std::env;
+use std::fs;
+use std::process::ExitCode;
+
+use fifo_ghost::fixtures;
+
+fn main() -> ExitCode {
+    let arguments: Vec<String> = env::args().collect();
+    if arguments.len() != 2 {
+        eprintln!("usage: write_fixture DIR");
+        return ExitCode::from(2);
+    }
+    let files = [
+        ("queue", fixtures::queue()),
+        ("replace", fixtures::replace()),
+        ("session", fixtures::session()),
+    ];
+    for (name, bytes) in files {
+        let path = format!("{}/{name}.itch", arguments[1]);
+        if let Err(error) = fs::write(&path, &bytes) {
+            eprintln!("error: {path}: {error}");
+            return ExitCode::FAILURE;
+        }
+        println!("{path}: {} bytes", bytes.len());
+    }
+    ExitCode::SUCCESS
+}

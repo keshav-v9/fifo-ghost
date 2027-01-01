@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# In the Rust dialect, so main may write files.
+rattle_binary(
+    name = "write_fixture",
+    deps = [
+        "//:fifo_ghost",
+        "@rattle//library/std",
+    ],
+)
