@@ -159,6 +159,8 @@ pub struct BookV1 {
     stocks: BTreeMap<u16, StockBook>,
     /// Each live order, by its number.
     places: HashMap<u64, Place>,
+    /// How many prices have orders, over all stocks and both sides.
+    level_count: usize,
     next_seq: u64,
 }
 
@@ -167,6 +169,7 @@ impl BookV1 {
         BookV1 {
             stocks: BTreeMap::new(),
             places: HashMap::new(),
+            level_count: 0,
             next_seq: 0,
         }
     }
@@ -196,7 +199,13 @@ impl BookV1 {
             );
         }
         let stock = self.stocks.get_mut(&place.stock_locate).unwrap();
-        stock.side_mut(place.side).push(place.price, order);
+        let ladder = stock.side_mut(place.side);
+        let levels = ladder.levels.len();
+        ladder.push(place.price, order);
+        self.level_count = self
+            .level_count
+            .wrapping_sub(levels)
+            .wrapping_add(ladder.levels.len());
         Ok(())
     }
 
@@ -211,9 +220,13 @@ impl BookV1 {
             return Err(BookError::NoShares(order_ref));
         }
         let stock = self.stocks.get_mut(&place.stock_locate).unwrap();
-        let left = stock
-            .side_mut(place.side)
-            .reduce(place.price, order_ref, shares)?;
+        let ladder = stock.side_mut(place.side);
+        let levels = ladder.levels.len();
+        let left = ladder.reduce(place.price, order_ref, shares)?;
+        self.level_count = self
+            .level_count
+            .wrapping_sub(levels)
+            .wrapping_add(ladder.levels.len());
         if left == 0 {
             self.places.remove(&order_ref);
         }
@@ -254,6 +267,11 @@ impl BookV1 {
     /// How many orders are live, over all stocks.
     pub fn len(&self) -> usize {
         self.places.len()
+    }
+
+    /// How many prices have orders, over all stocks and both sides.
+    pub fn level_count(&self) -> usize {
+        self.level_count
     }
 
     /// Where a live order is.

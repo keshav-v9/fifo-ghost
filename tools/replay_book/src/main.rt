@@ -1,0 +1,307 @@
+#![dialect(Rust)]
+
+//! Replays a decompressed ITCH 5.0 file through the reference book, with the run-time checks on:
+//! `replay_book FILE [CSV SYMBOL..]`.
+//!
+//! It prints a report. Given a path and symbols, it also writes their best prices there at every half hour. It
+//! fails if the file is damaged, or if a check finds something wrong. What is known to be normal is in
+//! `docs/edge_cases.md`.
+
+use std::env;
+use std::fmt::Write;
+use std::fs;
+use std::process::ExitCode;
+use std::time::Instant;
+use fifo_ghost::book_v1::{BookBuilder, Cause, KEPT_VIOLATIONS, Level, Violation};
+use fifo_ghost::itch::{
+    AddOrder, AddOrderMpid, Header, OrderCancel, OrderDelete, OrderExecuted,
+    OrderExecutedWithPrice, OrderReplace, StockDirectory, SystemEvent, TradingAction,
+};
+use fifo_ghost::parser::{Fault, Handler, ParseError, Parser, Summary};
+use fifo_ghost::symbols::SymbolTable;
+
+const HALF_HOUR: u64 = 1_800_000_000_000;
+
+/// 04:30 and 20:00, in half hours. Nasdaq takes orders between 04:00 and 20:00.
+const FIRST_SNAPSHOT: u64 = 9;
+const LAST_SNAPSHOT: u64 = 40;
+
+/// The most there was of something, and when it was first reached.
+struct Peak {
+    count: usize,
+    timestamp: u64,
+}
+
+impl Peak {
+    fn update(&mut self, count: usize, timestamp: u64) {
+        if count > self.count {
+            self.count = count;
+            self.timestamp = timestamp;
+        }
+    }
+}
+
+struct Replay {
+    builder: BookBuilder,
+    symbols: SymbolTable,
+    messages: u64,
+    timestamp: u64,
+    orders: Peak,
+    levels: Peak,
+    /// The tickers to take snapshots of.
+    watched: Vec<String>,
+    /// The time of the next snapshot, in half hours since midnight.
+    next_snapshot: u64,
+    csv: String,
+}
+
+impl Replay {
+    fn new(watched: Vec<String>) -> Replay {
+        Replay {
+            builder: BookBuilder::new(true),
+            symbols: SymbolTable::new(),
+            messages: 0,
+            timestamp: 0,
+            orders: Peak {
+                count: 0,
+                timestamp: 0,
+            },
+            levels: Peak {
+                count: 0,
+                timestamp: 0,
+            },
+            watched,
+            next_snapshot: FIRST_SNAPSHOT,
+            csv: String::from(
+                "time,symbol,bid_price,bid_shares,bid_orders,ask_price,ask_shares,ask_orders\n",
+            ),
+        }
+    }
+
+    /// Writes the best prices as they are before the first message at or after the time.
+    fn take_snapshot(&mut self) {
+        let minutes = self.next_snapshot * 30;
+        for ticker in &self.watched {
+            let _ = write!(self.csv, "{:02}:{:02},{ticker}", minutes / 60, minutes % 60);
+            let (bid, ask) = match self.symbols.locate(ticker) {
+                Some(stock_locate) => (
+                    self.builder.book.best_bid(stock_locate),
+                    self.builder.book.best_ask(stock_locate),
+                ),
+                None => (None, None),
+            };
+            write_level(&mut self.csv, bid);
+            write_level(&mut self.csv, ask);
+            self.csv.push('\n');
+        }
+    }
+
+    fn measure(&mut self) {
+        self.orders.update(self.builder.book.len(), self.timestamp);
+        self.levels
+            .update(self.builder.book.level_count(), self.timestamp);
+    }
+}
+
+impl Handler for Replay {
+    fn on_message(&mut self, _offset: u64, message: &[u8]) {
+        // The parser has checked the length, and every type is longer than a header.
+        let Some(header) = Header::new(message) else {
+            return;
+        };
+        self.messages += 1;
+        self.timestamp = header.timestamp();
+        while self.next_snapshot <= LAST_SNAPSHOT
+            && self.timestamp >= self.next_snapshot * HALF_HOUR
+        {
+            self.take_snapshot();
+            self.next_snapshot += 1;
+        }
+    }
+
+    fn on_system_event(&mut self, offset: u64, it: SystemEvent<'_>) {
+        self.builder.on_system_event(offset, it);
+    }
+
+    fn on_stock_directory(&mut self, _offset: u64, it: StockDirectory<'_>) {
+        self.symbols.record(&it);
+    }
+
+    fn on_trading_action(&mut self, offset: u64, it: TradingAction<'_>) {
+        self.builder.on_trading_action(offset, it);
+    }
+
+    fn on_add(&mut self, offset: u64, it: AddOrder<'_>) {
+        self.builder.on_add(offset, it);
+        self.measure();
+    }
+
+    fn on_add_mpid(&mut self, offset: u64, it: AddOrderMpid<'_>) {
+        self.builder.on_add_mpid(offset, it);
+        self.measure();
+    }
+
+    fn on_executed(&mut self, offset: u64, it: OrderExecuted<'_>) {
+        self.builder.on_executed(offset, it);
+    }
+
+    fn on_executed_with_price(&mut self, offset: u64, it: OrderExecutedWithPrice<'_>) {
+        self.builder.on_executed_with_price(offset, it);
+    }
+
+    fn on_cancel(&mut self, offset: u64, it: OrderCancel<'_>) {
+        self.builder.on_cancel(offset, it);
+    }
+
+    fn on_delete(&mut self, offset: u64, it: OrderDelete<'_>) {
+        self.builder.on_delete(offset, it);
+    }
+
+    fn on_replace(&mut self, offset: u64, it: OrderReplace<'_>) {
+        self.builder.on_replace(offset, it);
+        self.measure();
+    }
+}
+
+/// The price, the shares and the number of orders, or three empty fields if the side has none.
+fn write_level(csv: &mut String, best: Option<(u32, &Level)>) {
+    let _ = match best {
+        Some((price, level)) =>
+            write!(csv, ",{},{},{}", dollars(price), level.total_shares(), level.queue().len()),
+        None => write!(csv, ",,,"),
+    };
+}
+
+fn dollars(price: u32) -> String {
+    format!("{}.{:04}", price / 10_000, price % 10_000)
+}
+
+/// `HH:MM:SS.nnnnnnnnn`
+fn clock(timestamp: u64) -> String {
+    let seconds = timestamp / 1_000_000_000;
+    format!(
+        "{:02}:{:02}:{:02}.{:09}",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60,
+        timestamp % 1_000_000_000
+    )
+}
+
+fn report(replay: &Replay, summary: &Summary, seconds: f64) -> String {
+    let builder = &replay.builder;
+    let mut text = String::new();
+    let _ = writeln!(text, "messages          {}", replay.messages);
+    let _ = writeln!(text, "bytes             {}", summary.bytes);
+    let _ = writeln!(text, "seconds           {seconds:.1}");
+    let _ = writeln!(text, "messages/second   {:.0}", replay.messages as f64 / seconds);
+    let _ =
+        writeln!(text, "peak live orders  {} at {}", replay.orders.count, clock(replay.orders.timestamp));
+    let _ =
+        writeln!(text, "peak levels       {} at {}", replay.levels.count, clock(replay.levels.timestamp));
+    let _ = writeln!(text, "orders at the end {}", builder.book.len());
+    let _ = writeln!(text, "refused messages  {}", builder.refusals);
+    let _ = writeln!(text, "crossed books     {}", builder.crossings);
+    text
+}
+
+fn describe_violation(replay: &Replay, violation: &Violation) -> String {
+    let mut text = String::new();
+    let _ = write!(text, "at byte {}", violation.offset);
+    if let Some(header) = Header::new(&violation.message) {
+        let _ = write!(text, ", {}, type {}, ", clock(header.timestamp()), header.kind() as char);
+        match replay.symbols.stock(header.stock_locate()) {
+            Some(stock) => {
+                for byte in stock.symbol {
+                    if byte != b' ' {
+                        text.push(byte as char);
+                    }
+                }
+            }
+            None => {
+                let _ = write!(text, "locate {}", header.stock_locate());
+            }
+        }
+    }
+    match violation.cause {
+        Cause::Refused(error) => {
+            let _ = writeln!(text, ": refused, {error:?}");
+        }
+        Cause::Crossed => text.push_str(": crossed\n"),
+    }
+    for level in &violation.levels {
+        let _ = writeln!(
+            text,
+            "  {:?} {}: {} shares in {} orders",
+            level.place.side,
+            dollars(level.place.price),
+            level.total_shares,
+            level.orders.len()
+        );
+    }
+    text
+}
+
+fn describe(error: ParseError) -> String {
+    match error {
+        ParseError::Io(error) => format!("{error}"),
+        ParseError::Frame(error) => match error.fault {
+            Fault::Truncated => format!("the file ends inside the frame at byte {}", error.offset),
+            Fault::UnknownType(kind) =>
+                format!("unknown type {kind:#04x} at byte {}", error.offset),
+            Fault::WrongLength(length) => format!("wrong length {length} at byte {}", error.offset),
+        },
+    }
+}
+
+fn main() -> ExitCode {
+    let arguments: Vec<String> = env::args().collect();
+    if arguments.len() < 2 || arguments.len() == 3 {
+        eprintln!("usage: replay_book FILE [CSV SYMBOL..]");
+        return ExitCode::from(2);
+    }
+    let path = &arguments[1];
+    let mut watched = Vec::new();
+    for i in 3..arguments.len() {
+        watched.push(arguments[i].clone());
+    }
+
+    let mut parser = Parser::new(Replay::new(watched));
+    let start = Instant::now();
+    let summary = match parser.parse_file(path) {
+        Ok(summary) => summary,
+        Err(error) => {
+            eprintln!("error: {path}: {}", describe(error));
+            return ExitCode::FAILURE;
+        }
+    };
+    let seconds = start.elapsed().as_secs_f64();
+    let replay = parser.handler();
+    print!("{}", report(replay, &summary, seconds));
+    for ticker in &replay.watched {
+        if replay.symbols.locate(ticker).is_none() {
+            eprintln!("error: {path} has no stock {ticker}");
+            return ExitCode::FAILURE;
+        }
+    }
+    if arguments.len() > 3 {
+        let path = &arguments[2];
+        if let Err(error) = fs::write(path, &replay.csv) {
+            eprintln!("error: {path}: {error}");
+            return ExitCode::FAILURE;
+        }
+    }
+
+    let violations = &replay.builder.violations;
+    for violation in violations {
+        print!("{}", describe_violation(replay, violation));
+    }
+    if violations.len() == KEPT_VIOLATIONS {
+        println!("Any after these {KEPT_VIOLATIONS} are only counted.");
+    }
+    if violations.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}

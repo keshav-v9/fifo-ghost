@@ -31,7 +31,7 @@ The script checks the free space before it downloads. Once a day is done you can
 
 Each message follows a 2-byte big-endian length, which is Nasdaq's [BinaryFILE](https://m.nasdaqtrader.com/content/technicalSupport/specifications/dataproducts/binaryfile.pdf) format. That says that a length of 0 ends the session, and that a file without one is incomplete. The sample days have none, though they run to the last system event (`C`). So the parser accepts a file that ends after any whole message, and reports whether the marker was there.
 
-`tools/itch_stats` counts a file's messages, and [`results/msg_counts/`](../results/README.md) has the counts of each day.
+`tools/itch_stats` counts a file's messages, and [`results/msg_counts/`](../results/README.md) has the counts of each day. `tools/replay_book` replays a file through the book, and [`edge_cases.md`](edge_cases.md) has what real days do that the specification doesn't lead you to expect.
 
 ## Why decompress once
 
