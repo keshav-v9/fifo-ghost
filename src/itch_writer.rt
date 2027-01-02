@@ -86,6 +86,16 @@ impl ItchWriter {
         self.bytes.push(b'N');
     }
 
+    /// `H`, with no reason.
+    #[total]
+    pub fn trading_action(&mut self, trading_state: u8) {
+        self.begin(b'H', 25, self.stock_locate);
+        self.bytes.extend_from_slice(&self.symbol);
+        self.bytes.push(trading_state);
+        // A reserved byte, and then the reason.
+        self.bytes.extend_from_slice(b"     ");
+    }
+
     /// `A`
     #[total]
     pub fn add(&mut self, order_ref: u64, side: u8, shares: u32, price: u32) {

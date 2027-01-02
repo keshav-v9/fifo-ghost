@@ -21,6 +21,12 @@ def test_writes_these_bytes() -> None:
     assert writer.to_bytes() == header + bytes([0, 0, 0, 0, 0, 0, 1, 2])
 
 
+def test_writes_a_trading_action() -> None:
+    writer = ItchWriter()
+    writer.trading_action("P")
+    assert writer.to_bytes() == bytes([0, 25]) + b"H" + bytes([0, 1] + [0] * 8) + b"TEST    P     "
+
+
 def test_refuses_what_does_not_fit() -> None:
     writer = ItchWriter()
     with pytest.raises(ValueError, match="48 bits"):

@@ -1,0 +1,112 @@
+//! One price's queue of orders, and the facts about it that are proved.
+
+use std::collections::VecDeque;
+use std::marker::Model;
+
+/// An order in a queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Order {
+    pub order_ref: u64,
+    /// What is left of it, which is never 0.
+    pub shares: u32,
+    /// Counts the orders in the sequence that they joined a queue, over all stocks. A queue is sorted by it.
+    pub seq: u64,
+}
+
+/// The orders at one price. Contracts see it as the list of them, with the next to trade first.
+///
+/// Every `Level` has these facts, so no code can make one that breaks them, even for a moment that other code
+/// could see. In particular, a book can't keep an empty level.
+#[derive(Drop)]
+pub struct Level {
+    total_shares: u64,
+    queue: VecDeque<Order>,
+    ghost total: { total_shares ≡ specs.total_shares queue },
+    ghost occupied: { 0 < length queue },
+    ghost live: { specs.AllLive queue },
+}
+
+impl Model for Level {
+    ghost Value = { List types.book_v1-level-Order };
+    ghost Level = { λ total_shares queue. queue };
+}
+
+impl Level {
+    /// A level of one order.
+    pub(super) fn new(order: Order) -> Level
+        requires { 0 < order.shares }
+        ensures { result ≡ [ order ] }
+    {
+        let mut queue = VecDeque::new();
+        queue.push_back(order);
+        Level {
+            total_shares: order.shares as u64,
+            queue,
+        }
+    }
+
+    /// The sum of its orders' shares.
+    #[inline]
+    pub fn total_shares(&self) -> u64
+        ensures { result ≡ specs.total_shares self.now }
+    {
+        self.total_shares
+    }
+
+    /// The orders, with the next to trade first.
+    #[inline]
+    pub fn queue(&self) -> &VecDeque<Order>
+        ensures value { result.now ≡ self.now }
+        ensures occupied { 0 < length result.now }
+        ensures live { specs.AllLive result.now }
+    {
+        &self.queue
+    }
+
+    /// Where an order is, and what it is.
+    pub(super) fn find(&self, order_ref: u64) -> Option<(usize, Order)>
+        ensures {
+            (found : _) → result ≡ Some found
+            → specs.HasAt self.now found.0 found.1 × (found.1.order_ref ≡ order_ref)
+        }
+    {
+        let mut position: usize = 0;
+        while position < self.queue.len() {
+            let order = self.queue[position];
+            if order.order_ref == order_ref {
+                return Some((position, order));
+            }
+            position += 1;
+        }
+        None
+    }
+
+    /// Adds an order at the back. Panics if the total would overflow.
+    pub(super) fn push(&mut self, order: Order)
+        requires { 0 < order.shares }
+        ensures { self.new ≡ self.old ++ [ order ] }
+    {
+        self.total_shares = self.total_shares.checked_add(order.shares as u64).unwrap();
+        self.queue.push_back(order);
+    }
+
+    /// Takes shares from the order at `position`, which keeps its place. At 0 it is gone, and the caller has to
+    /// show that another is left.
+    pub(super) fn reduce(&mut self, position: usize, shares: u32)
+        requires some { 0 < shares }
+        requires fits { shares ≤ specs.shares_at self.old position }
+        requires remains { 0 < length (specs.reduced self.old position shares) }
+        ensures { self.new ≡ specs.reduced self.old position shares }
+    {
+        self.total_shares -= shares as u64;
+        let order = self.queue[position];
+        if order.shares == shares {
+            self.queue.remove(position);
+        } else {
+            self.queue[position] = Order {
+                shares: order.shares - shares,
+                ..order
+            };
+        }
+    }
+}

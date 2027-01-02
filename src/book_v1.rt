@@ -3,16 +3,19 @@
 //! It keeps every displayed order of every stock, in exact FIFO order at each price. A method that refuses a
 //! message returns why, and leaves the book as it was. Totals and sequence numbers that would overflow panic,
 //! and nothing wraps.
+//!
+//! What the code alone decides is proved, as the invariant of `Level`. What the feed could break is checked at
+//! run time by `BookBuilder`.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
-use crate::itch::{
-    AddOrder, AddOrderMpid, OrderCancel, OrderDelete, OrderExecuted, OrderExecutedWithPrice,
-    OrderReplace,
-};
-use crate::parser::Handler;
+use std::collections::{BTreeMap, HashMap};
 
+mod builder;
+mod level;
 #[cfg(test)]
 mod tests;
+
+pub use builder::{BookBuilder, Cause, KEPT_VIOLATIONS, Snapshot, Violation};
+pub use level::{Level, Order};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -30,16 +33,6 @@ impl Side {
             _ => None,
         }
     }
-}
-
-/// An order in a queue.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Order {
-    pub order_ref: u64,
-    /// What is left of it, which is never 0.
-    pub shares: u32,
-    /// Counts the orders in the sequence that they joined a queue, over all stocks. A queue is sorted by it.
-    pub seq: u64,
 }
 
 /// Where an order is.
@@ -65,33 +58,21 @@ pub enum BookError {
     BadSide(u8),
 }
 
-/// The orders at one price, which are never none.
-#[derive(Drop)]
-pub struct Level {
-    total_shares: u64,
-    queue: VecDeque<Order>,
-}
-
-impl Level {
-    /// The sum of its orders' shares.
-    pub fn total_shares(&self) -> u64 {
-        self.total_shares
-    }
-
-    /// The orders, with the next to trade first.
-    pub fn queue(&self) -> &VecDeque<Order> {
-        &self.queue
-    }
-
-    fn position(&self, order_ref: u64) -> Option<usize> {
-        let mut position: usize = 0;
-        for order in &self.queue {
-            if order.order_ref == order_ref {
-                return Some(position);
-            }
-            position = position.wrapping_add(1);
+impl BookError {
+    /// The order that the message named, if it has to do with one.
+    #[total]
+    pub fn order_ref(self) -> Option<u64> {
+        match self {
+            BookError::UnknownOrder(order_ref) => Some(order_ref),
+            BookError::DuplicateOrder(order_ref) => Some(order_ref),
+            BookError::TooManyShares {
+                order_ref,
+                shares: _,
+                left: _,
+            } => Some(order_ref),
+            BookError::NoShares(order_ref) => Some(order_ref),
+            BookError::BadSide(_) => None,
         }
-        None
     }
 }
 
@@ -109,29 +90,23 @@ impl Ladder {
     }
 
     /// Adds an order at the back of its price's queue.
-    fn push(&mut self, price: u32, order: Order) {
+    fn push(&mut self, price: u32, order: Order)
+        requires { 0 < order.shares }
+    {
         if let Some(level) = self.levels.get_mut(&price) {
-            level.total_shares = level.total_shares.checked_add(order.shares as u64).unwrap();
-            level.queue.push_back(order);
+            level.push(order);
             return;
         }
-        let mut queue = VecDeque::new();
-        queue.push_back(order);
-        self.levels.insert(
-            price,
-            Level {
-                total_shares: order.shares as u64,
-                queue,
-            },
-        );
+        self.levels.insert(price, Level::new(order));
     }
 
     /// Takes shares from an order, and the order itself if none are left. Returns how many are.
-    fn reduce(&mut self, price: u32, order_ref: u64, shares: u32) -> Result<u32, BookError> {
+    fn reduce(&mut self, price: u32, order_ref: u64, shares: u32) -> Result<u32, BookError>
+        requires { 0 < shares }
+    {
         // The book's index has the order, so its level and its place there exist.
         let level = self.levels.get_mut(&price).unwrap();
-        let position = level.position(order_ref).unwrap();
-        let order = level.queue.get_mut(position).unwrap();
+        let (position, order) = level.find(order_ref).unwrap();
         if order.shares < shares {
             return Err(BookError::TooManyShares {
                 order_ref,
@@ -139,22 +114,19 @@ impl Ladder {
                 left: order.shares,
             });
         }
-        order.shares -= shares;
-        let left = order.shares;
-        level.total_shares = level.total_shares.checked_sub(shares as u64).unwrap();
-        if left == 0 {
-            level.queue.remove(position);
-            if level.queue.is_empty() {
-                self.levels.remove(&price);
-            }
+        let left = order.shares - shares;
+        if left == 0 && level.queue().len() == 1 {
+            // A level can't be empty, so its last order goes with it.
+            self.levels.remove(&price);
+        } else {
+            level.reduce(position, shares);
         }
         Ok(left)
     }
 
     fn order(&self, price: u32, order_ref: u64) -> Option<Order> {
-        let level = self.levels.get(&price)?;
-        let position = level.position(order_ref)?;
-        level.queue.get(position).copied()
+        let (_position, order) = self.levels.get(&price)?.find(order_ref)?;
+        Some(order)
     }
 }
 
@@ -335,118 +307,5 @@ impl BookV1 {
             Some(stock) => stock.side(side).levels.len(),
             None => 0,
         }
-    }
-}
-
-/// A message that the book refused.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Refusal {
-    /// Where the message's frame starts in the file.
-    pub offset: u64,
-    pub error: BookError,
-}
-
-/// Applies a file's messages to a book. One that is refused is skipped and counted, and the first is kept.
-#[derive(Drop)]
-pub struct BookBuilder {
-    pub book: BookV1,
-    pub first_refusal: Option<Refusal>,
-    pub refusals: u64,
-}
-
-impl BookBuilder {
-    pub fn new() -> BookBuilder {
-        BookBuilder {
-            book: BookV1::new(),
-            first_refusal: None,
-            refusals: 0,
-        }
-    }
-
-    fn add(
-        &mut self,
-        offset: u64,
-        stock_locate: u16,
-        order_ref: u64,
-        side: u8,
-        shares: u32,
-        price: u32,
-    ) {
-        let result = match Side::from_byte(side) {
-            Some(side) => self.book.add(
-                order_ref,
-                Place {
-                    stock_locate,
-                    side,
-                    price,
-                },
-                shares,
-            ),
-            None => Err(BookError::BadSide(side)),
-        };
-        self.note(offset, result);
-    }
-
-    fn note(&mut self, offset: u64, result: Result<(), BookError>) {
-        if let Err(error) = result {
-            self.refusals = self.refusals.wrapping_add(1);
-            if self.first_refusal.is_none() {
-                self.first_refusal = Some(Refusal { offset, error });
-            }
-        }
-    }
-}
-
-impl Handler for BookBuilder {
-    fn on_add(&mut self, offset: u64, it: AddOrder<'_>) {
-        self.add(
-            offset,
-            it.stock_locate(),
-            it.order_ref(),
-            it.side(),
-            it.shares(),
-            it.price(),
-        );
-    }
-
-    fn on_add_mpid(&mut self, offset: u64, it: AddOrderMpid<'_>) {
-        self.add(
-            offset,
-            it.stock_locate(),
-            it.order_ref(),
-            it.side(),
-            it.shares(),
-            it.price(),
-        );
-    }
-
-    fn on_executed(&mut self, offset: u64, it: OrderExecuted<'_>) {
-        let result = self.book.reduce(it.order_ref(), it.executed_shares());
-        self.note(offset, result);
-    }
-
-    fn on_executed_with_price(&mut self, offset: u64, it: OrderExecutedWithPrice<'_>) {
-        let result = self.book.reduce(it.order_ref(), it.executed_shares());
-        self.note(offset, result);
-    }
-
-    fn on_cancel(&mut self, offset: u64, it: OrderCancel<'_>) {
-        let result = self.book.reduce(it.order_ref(), it.cancelled_shares());
-        self.note(offset, result);
-    }
-
-    fn on_delete(&mut self, offset: u64, it: OrderDelete<'_>) {
-        let result = self.book.delete(it.order_ref());
-        self.note(offset, result);
-    }
-
-    fn on_replace(&mut self, offset: u64, it: OrderReplace<'_>) {
-        let result = self.book.replace(
-            it.original_order_ref(),
-            it.new_order_ref(),
-            it.shares(),
-            it.price(),
-        );
-        self.note(offset, result);
     }
 }

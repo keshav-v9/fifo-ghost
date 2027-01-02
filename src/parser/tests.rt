@@ -34,6 +34,10 @@ impl Handler for Recorder {
         self.typed.push((offset, b'R'));
     }
 
+    fn on_trading_action(&mut self, offset: u64, _message: TradingAction<'_>) {
+        self.typed.push((offset, b'H'));
+    }
+
     fn on_add(&mut self, offset: u64, message: AddOrder<'_>) {
         self.typed.push((offset, b'A'));
         self.last_ref = message.order_ref();
@@ -89,7 +93,7 @@ impl Read for Trickle<'_> {
 }
 
 /// The types with a view, in the order that `all_types` has them.
-const VIEWED: [u8; 11] = *b"SRAFECXDUPQ";
+const VIEWED: [u8; 12] = *b"SRHAFECXDUPQ";
 
 /// Appends a frame of this type with its right length. Its other bytes are `fill`.
 fn push_frame(stream: &mut Vec<u8>, kind: u8, fill: u8) {
@@ -146,14 +150,14 @@ fn stops_at_the_end_of_the_session() {
     let mut parser = Parser::with_capacity(CountingHandler::new(), 64);
     let mut input: &[u8] = &stream;
     assert!(is_ok(parser.parse(&mut input), end, true));
-    assert!(parser.handler().total() == 11);
+    assert!(parser.handler().total() == 12);
 
     // Nothing after it is read as a frame.
     stream.push(0xff);
     let mut parser = Parser::with_capacity(CountingHandler::new(), 4096);
     let mut input: &[u8] = &stream;
     assert!(is_ok(parser.parse(&mut input), end, true));
-    assert!(parser.handler().total() == 11);
+    assert!(parser.handler().total() == 12);
 }
 
 #[test]
@@ -164,10 +168,10 @@ fn calls_the_method_for_each_type() {
     assert!(is_ok(parser.parse(&mut input), stream.len(), false));
 
     let recorder = parser.into_handler();
-    assert!(recorder.seen.len() == 11);
+    assert!(recorder.seen.len() == 12);
     assert!(recorder.seen == recorder.typed);
     let mut offset: usize = 0;
-    for i in 0..11 {
+    for i in 0..12 {
         assert!(recorder.seen[i] == (offset as u64, VIEWED[i]));
         offset += 2 + expected_length(VIEWED[i]).unwrap();
     }
@@ -203,13 +207,13 @@ fn joins_frames_split_across_refills() {
 #[test]
 fn counts_types_without_a_view() {
     let mut stream = Vec::new();
-    push_frame(&mut stream, b'H', 0);
-    push_frame(&mut stream, b'H', 0);
+    push_frame(&mut stream, b'Y', 0);
+    push_frame(&mut stream, b'Y', 0);
     push_frame(&mut stream, b'D', 0);
     let mut parser = Parser::with_capacity(CountingHandler::new(), 64);
     let mut input: &[u8] = &stream;
     assert!(is_ok(parser.parse(&mut input), stream.len(), false));
-    assert!(parser.handler().count(b'H') == 2);
+    assert!(parser.handler().count(b'Y') == 2);
     assert!(parser.handler().count(b'D') == 1);
     assert!(parser.handler().count(b'A') == 0);
     assert!(parser.handler().total() == 3);
@@ -224,7 +228,7 @@ fn parses_again_with_the_same_buffer() {
         let mut input: &[u8] = &stream;
         assert!(is_ok(parser.parse(&mut input), stream.len(), false));
     }
-    assert!(parser.handler().total() == 22);
+    assert!(parser.handler().total() == 24);
 }
 
 #[test]

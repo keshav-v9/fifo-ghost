@@ -1,0 +1,30 @@
+-- What the book's contracts say of a price's queue, which is a list of orders with the next to trade first.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌
+pub from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.fifo_ghost.types use book_v1-level-Order as Order
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+
+abbrev pub total_shares : List Order → ℕ
+total_shares [] = 0
+total_shares (order ∷ rest) = order.shares + total_shares rest
+
+-- No order has run out.
+abbrev pub AllLive : List Order → Type 0
+AllLive [] = Unit {0}
+AllLive (order ∷ rest) = (0 < order.shares) × AllLive rest
+
+-- What is left of the order at a position, or 0 if there is none.
+abbrev pub shares_at : List Order → (position : ℕ) → ℕ
+shares_at [] _ = 0
+shares_at (order ∷ _) zero = order.shares
+shares_at (_ ∷ rest) (suc position) = shares_at rest position
+
+-- The queue after that order loses some shares. It keeps its place, or goes if it has none left.
+abbrev pub reduced : List Order → (position shares : ℕ) → List Order
+reduced [] _ _ = []
+reduced (order ∷ rest) zero shares =
+    cond (eqb order.shares shares) rest (record order { shares = order.shares - shares } ∷ rest)
+reduced (order ∷ rest) (suc position) shares = order ∷ reduced rest position shares
