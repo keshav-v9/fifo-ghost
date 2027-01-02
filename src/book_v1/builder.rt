@@ -17,8 +17,8 @@ pub const KEPT_VIOLATIONS: usize = 1000;
 pub enum Cause {
     /// The book refused the message, so it is as it was.
     Refused(BookError),
-    /// The message brought an order, and the best bid is as high as the best ask, or higher, while the stock is
-    /// trading.
+    /// The message brought an order that should have traded instead: while the stock was trading, its price
+    /// reached the best one of the other side.
     Crossed,
 }
 
@@ -38,37 +38,32 @@ pub struct Violation {
     pub offset: u64,
     pub message: Vec<u8>,
     pub cause: Cause,
-    /// For a crossed book, its best bid and ask. For a refusal, the level of the live order that it names, if
-    /// there is one.
+    /// For an order that crosses the book, its own level and the best one of the other side. For a refusal, the
+    /// level of the live order that it names, if there is one.
     pub levels: Vec<Snapshot>,
-}
-
-/// What decides whether a stock's book may be crossed.
-#[derive(Clone, Copy)]
-struct StockState {
-    is_trading: bool,
-    is_crossed: bool,
 }
 
 /// Applies a file's messages to a book, and skips those that it refuses.
 ///
-/// With `check_invariants`, it also looks for a best bid that isn't below the best ask. That is only wrong
-/// during market hours, while the stock isn't halted, paused or in an auction. A stock counts as trading until
-/// a trading action (`H`) says that it isn't. When an auction ends a halt, the stock is already trading while
-/// the auction's fills still uncross its book, so only a new order is checked. A book that stays crossed is one violation, and not one for each
-/// message.
+/// With `check_invariants`, it also looks for a new order whose price reaches the other side's best. That is
+/// only wrong during market hours, while the stock isn't halted, paused or in an auction. A stock counts as
+/// trading until a trading action (`H`) says that it isn't.
+///
+/// A book that is already crossed isn't a violation by itself. When an auction ends a halt, the stock trades
+/// again while the auction's fills are still coming in, and other orders may arrive between them.
 #[derive(Drop)]
 pub struct BookBuilder {
     pub book: BookV1,
     /// How many messages the book refused.
     pub refusals: u64,
-    /// How often a book became crossed. It stays 0 without `check_invariants`.
+    /// How many new orders crossed a book. It stays 0 without `check_invariants`.
     pub crossings: u64,
     /// The first violations of either kind. It stays empty without `check_invariants`.
     pub violations: Vec<Violation>,
     check_invariants: bool,
     session: SessionState,
-    stocks: BTreeMap<u16, StockState>,
+    /// Whether a stock trades, by its last trading action.
+    is_trading: BTreeMap<u16, bool>,
 }
 
 impl BookBuilder {
@@ -80,7 +75,7 @@ impl BookBuilder {
             violations: Vec::new(),
             check_invariants,
             session: SessionState::BeforeMessages,
-            stocks: BTreeMap::new(),
+            is_trading: BTreeMap::new(),
         }
     }
 
@@ -106,81 +101,65 @@ impl BookBuilder {
             ),
             None => Err(BookError::BadSide(side)),
         };
-        self.finish(offset, message, stock_locate, true, result);
+        self.note_new(offset, message, order_ref, result);
     }
 
-    /// Counts a refusal, or checks the stock's book after a message that was applied. `is_new` says whether the
-    /// message brought an order.
-    fn finish(
+    /// Counts the message if the book refused it.
+    fn note(&mut self, offset: u64, message: &[u8], result: Result<(), BookError>) {
+        let Err(error) = result else {
+            return;
+        };
+        self.refusals = self.refusals.wrapping_add(1);
+        if self.check_invariants {
+            let place = match error.order_ref() {
+                Some(order_ref) => self.book.place(order_ref),
+                None => None,
+            };
+            self.keep(offset, message, Cause::Refused(error), [place, None]);
+        }
+    }
+
+    /// As `note`, for a message that brings an order. It also checks that the order doesn't cross the book.
+    fn note_new(
         &mut self,
         offset: u64,
         message: &[u8],
-        stock_locate: u16,
-        is_new: bool,
+        order_ref: u64,
         result: Result<(), BookError>,
     ) {
-        if let Err(error) = result {
-            self.refusals = self.refusals.wrapping_add(1);
-            if self.check_invariants {
-                let place = match error.order_ref() {
-                    Some(order_ref) => self.book.place(order_ref),
-                    None => None,
-                };
-                self.keep(offset, message, Cause::Refused(error), [place, None]);
-            }
+        if result.is_err() {
+            self.note(offset, message, result);
             return;
         }
-        if self.check_invariants {
-            self.check_crossing(offset, message, stock_locate, is_new);
-        }
-    }
-
-    fn check_crossing(&mut self, offset: u64, message: &[u8], stock_locate: u16, is_new: bool) {
-        let mut state = self.state(stock_locate);
-        let mut places = [None, None];
-        if self.session.is_continuous() && state.is_trading {
-            if let (Some((bid, _)), Some((ask, _))) = (
-                self.book.best_bid(stock_locate),
-                self.book.best_ask(stock_locate),
-            ) {
-                if bid >= ask {
-                    places = [
-                        Some(Place {
-                            stock_locate,
-                            side: Side::Bid,
-                            price: bid,
-                        }),
-                        Some(Place {
-                            stock_locate,
-                            side: Side::Ask,
-                            price: ask,
-                        }),
-                    ];
-                }
-            }
-        }
-        let is_crossed = places[0].is_some();
-        // Only a new order can cross a book. If it is crossed after any other message, an auction has just ended,
-        // and its fills are still coming in.
-        if is_crossed == state.is_crossed || (is_crossed && !is_new) {
+        if !self.check_invariants || !self.session.is_continuous() {
             return;
         }
-        state.is_crossed = is_crossed;
-        self.stocks.insert(stock_locate, state);
-        if is_crossed {
-            self.crossings = self.crossings.wrapping_add(1);
-            self.keep(offset, message, Cause::Crossed, places);
+        let Some(place) = self.book.place(order_ref) else {
+            return;
+        };
+        if self.is_trading.get(&place.stock_locate).copied() == Some(false) {
+            return;
         }
-    }
-
-    fn state(&self, stock_locate: u16) -> StockState {
-        match self.stocks.get(&stock_locate) {
-            Some(state) => *state,
-            None => StockState {
-                is_trading: true,
-                is_crossed: false,
+        let other = match place.side {
+            Side::Bid => match self.book.best_ask(place.stock_locate) {
+                Some((ask, _)) if place.price >= ask => Place {
+                    side: Side::Ask,
+                    price: ask,
+                    ..place
+                },
+                _ => return,
             },
-        }
+            Side::Ask => match self.book.best_bid(place.stock_locate) {
+                Some((bid, _)) if place.price <= bid => Place {
+                    side: Side::Bid,
+                    price: bid,
+                    ..place
+                },
+                _ => return,
+            },
+        };
+        self.crossings = self.crossings.wrapping_add(1);
+        self.keep(offset, message, Cause::Crossed, [Some(place), Some(other)]);
     }
 
     fn keep(&mut self, offset: u64, message: &[u8], cause: Cause, places: [Option<Place>; 2]) {
@@ -220,14 +199,8 @@ impl Handler for BookBuilder {
     }
 
     fn on_trading_action(&mut self, _offset: u64, it: TradingAction<'_>) {
-        let state = self.state(it.stock_locate());
-        self.stocks.insert(
-            it.stock_locate(),
-            StockState {
-                is_trading: it.trading_state() == b'T',
-                ..state
-            },
-        );
+        self.is_trading
+            .insert(it.stock_locate(), it.trading_state() == b'T');
     }
 
     fn on_add(&mut self, offset: u64, it: AddOrder<'_>) {
@@ -256,22 +229,22 @@ impl Handler for BookBuilder {
 
     fn on_executed(&mut self, offset: u64, it: OrderExecuted<'_>) {
         let result = self.book.reduce(it.order_ref(), it.executed_shares());
-        self.finish(offset, it.bytes, it.stock_locate(), false, result);
+        self.note(offset, it.bytes, result);
     }
 
     fn on_executed_with_price(&mut self, offset: u64, it: OrderExecutedWithPrice<'_>) {
         let result = self.book.reduce(it.order_ref(), it.executed_shares());
-        self.finish(offset, it.bytes, it.stock_locate(), false, result);
+        self.note(offset, it.bytes, result);
     }
 
     fn on_cancel(&mut self, offset: u64, it: OrderCancel<'_>) {
         let result = self.book.reduce(it.order_ref(), it.cancelled_shares());
-        self.finish(offset, it.bytes, it.stock_locate(), false, result);
+        self.note(offset, it.bytes, result);
     }
 
     fn on_delete(&mut self, offset: u64, it: OrderDelete<'_>) {
         let result = self.book.delete(it.order_ref());
-        self.finish(offset, it.bytes, it.stock_locate(), false, result);
+        self.note(offset, it.bytes, result);
     }
 
     fn on_replace(&mut self, offset: u64, it: OrderReplace<'_>) {
@@ -281,6 +254,6 @@ impl Handler for BookBuilder {
             it.shares(),
             it.price(),
         );
-        self.finish(offset, it.bytes, it.stock_locate(), true, result);
+        self.note_new(offset, it.bytes, it.new_order_ref(), result);
     }
 }
