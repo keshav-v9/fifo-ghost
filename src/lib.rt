@@ -5,7 +5,7 @@
 
 pub mod endian;
 pub mod itch;
-
+pub mod parser;
 #[cfg(test)]
 mod tests;
 

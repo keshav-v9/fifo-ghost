@@ -1,0 +1,19 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.fifo_ghost.crate.given use parser-impl-Parser-H-parse-given, parser-walk-given
+from Rattle.std.contracts use string-String-read-Hidden
+from native.List use length
+
+-- Each frame that was handled is inside the bytes, so what is left shrinks by at least a frame.
+abbrev pub parser-walk {𝓁} : (generics : _) → parser-walk-given {𝓁, _} generics
+parser-walk _ = record {
+  frames = λ now. now.at ≤ length now.bytes.now;
+  frames-measure = λ now. length now.bytes - now.at;
+}
+
+-- The bytes that were read fit in the buffer.
+abbrev pub parser-impl-Parser-H-parse {𝓁} :
+    ⦃strings : string-String-read-Hidden {𝓁}⦄ →
+    (generics : _) → parser-impl-Parser-H-parse-given {𝓁, _} generics
+parser-impl-Parser-H-parse _ = record { reads = λ now. now.filled ≤ length now.self.old.buffer }

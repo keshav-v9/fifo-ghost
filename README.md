@@ -8,7 +8,7 @@ fifo-ghost rebuilds Nasdaq's full order book from raw TotalView-ITCH 5.0 message
 
 ## What's inside (planned)
 
-- **ITCH 5.0 parser** — whole-file reads and generic dispatch, no dynamic calls
+- **ITCH 5.0 parser** — streams a day through one reusable buffer, with generic dispatch and no dynamic calls
 - **Cache-aware order book** — flat hash map, sorted price vectors, 32-bit pooled orders, verified against a simple reference book
 - **Queue-aware simulator** with four fill models: naive touch, proportional L2, empirical cancel-hazard L2, and queue-exact (L3)
 - **Avellaneda-Stoikov market maker** with latency-modeled cancels and an optional Order Flow Imbalance signal
