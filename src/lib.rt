@@ -9,7 +9,6 @@ pub mod fixtures;
 pub mod itch;
 pub mod itch_writer;
 pub mod parser;
-
 #[cfg(test)]
 mod tests;
 

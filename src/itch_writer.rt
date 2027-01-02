@@ -21,7 +21,12 @@ impl ItchWriter {
     /// It starts at midnight, with stock 1, named `TEST`.
     #[total]
     pub fn new() -> ItchWriter {
-        ItchWriter { bytes: Vec::new(), stock_locate: 1, symbol: *b"TEST    ", timestamp: 0 }
+        ItchWriter {
+            bytes: Vec::new(),
+            stock_locate: 1,
+            symbol: *b"TEST    ",
+            timestamp: 0,
+        }
     }
 
     /// The file so far.
@@ -36,7 +41,12 @@ impl ItchWriter {
     pub fn into_bytes(self) -> Vec<u8>
         ensures { result ≡ self.bytes }
     {
-        let ItchWriter { bytes, stock_locate: _, symbol: _, timestamp: _ } = self;
+        let ItchWriter {
+            bytes,
+            stock_locate: _,
+            symbol: _,
+            timestamp: _,
+        } = self;
         bytes
     }
 
@@ -85,7 +95,14 @@ impl ItchWriter {
 
     /// `F`
     #[total]
-    pub fn add_mpid(&mut self, order_ref: u64, side: u8, shares: u32, price: u32, attribution: [u8; 4]) {
+    pub fn add_mpid(
+        &mut self,
+        order_ref: u64,
+        side: u8,
+        shares: u32,
+        price: u32,
+        attribution: [u8; 4],
+    ) {
         self.begin(b'F', 40, self.stock_locate);
         self.put_order(order_ref, side, shares, price);
         self.bytes.extend_from_slice(&attribution);
@@ -102,7 +119,13 @@ impl ItchWriter {
 
     /// `C`, printable
     #[total]
-    pub fn execute_with_price(&mut self, order_ref: u64, shares: u32, match_number: u64, price: u32) {
+    pub fn execute_with_price(
+        &mut self,
+        order_ref: u64,
+        shares: u32,
+        match_number: u64,
+        price: u32,
+    ) {
         self.begin(b'C', 36, self.stock_locate);
         self.put64(order_ref);
         self.put32(shares);
@@ -128,7 +151,13 @@ impl ItchWriter {
 
     /// `U`
     #[total]
-    pub fn replace(&mut self, original_order_ref: u64, new_order_ref: u64, shares: u32, price: u32) {
+    pub fn replace(
+        &mut self,
+        original_order_ref: u64,
+        new_order_ref: u64,
+        shares: u32,
+        price: u32,
+    ) {
         self.begin(b'U', 35, self.stock_locate);
         self.put64(original_order_ref);
         self.put64(new_order_ref);

@@ -1,8 +1,9 @@
+#![dialect(Rust)]
+
 use super::*;
 use crate::itch::LENGTHS;
 
 /// Keeps each frame's offset and type, and a few fields that show each view got its own message.
-#[derive(Drop)]
 struct Recorder {
     seen: Vec<(u64, u8)>,
     /// The offsets that the methods for a type got, with a byte for the method.
@@ -12,7 +13,11 @@ struct Recorder {
 
 impl Recorder {
     fn new() -> Recorder {
-        Recorder { seen: Vec::new(), typed: Vec::new(), last_ref: 0 }
+        Recorder {
+            seen: Vec::new(),
+            typed: Vec::new(),
+            last_ref: 0,
+        }
     }
 }
 
@@ -20,38 +25,49 @@ impl Handler for Recorder {
     fn on_message(&mut self, offset: u64, message: &[u8]) {
         self.seen.push((offset, message[0]));
     }
+
     fn on_system_event(&mut self, offset: u64, _message: SystemEvent<'_>) {
         self.typed.push((offset, b'S'));
     }
+
     fn on_stock_directory(&mut self, offset: u64, _message: StockDirectory<'_>) {
         self.typed.push((offset, b'R'));
     }
+
     fn on_add(&mut self, offset: u64, message: AddOrder<'_>) {
         self.typed.push((offset, b'A'));
         self.last_ref = message.order_ref();
     }
+
     fn on_add_mpid(&mut self, offset: u64, _message: AddOrderMpid<'_>) {
         self.typed.push((offset, b'F'));
     }
+
     fn on_executed(&mut self, offset: u64, _message: OrderExecuted<'_>) {
         self.typed.push((offset, b'E'));
     }
+
     fn on_executed_with_price(&mut self, offset: u64, _message: OrderExecutedWithPrice<'_>) {
         self.typed.push((offset, b'C'));
     }
+
     fn on_cancel(&mut self, offset: u64, _message: OrderCancel<'_>) {
         self.typed.push((offset, b'X'));
     }
+
     fn on_delete(&mut self, offset: u64, message: OrderDelete<'_>) {
         self.typed.push((offset, b'D'));
         self.last_ref = message.order_ref();
     }
+
     fn on_replace(&mut self, offset: u64, _message: OrderReplace<'_>) {
         self.typed.push((offset, b'U'));
     }
+
     fn on_trade(&mut self, offset: u64, _message: Trade<'_>) {
         self.typed.push((offset, b'P'));
     }
+
     fn on_cross_trade(&mut self, offset: u64, _message: CrossTrade<'_>) {
         self.typed.push((offset, b'Q'));
     }
@@ -103,7 +119,11 @@ fn is_frame_error(result: Result<Summary, ParseError>, offset: u64, fault: Fault
 
 fn is_ok(result: Result<Summary, ParseError>, bytes: usize, has_end_marker: bool) -> bool {
     match result {
-        Ok(summary) => summary == Summary { bytes: bytes as u64, has_end_marker },
+        Ok(summary) => summary
+            == Summary {
+                bytes: bytes as u64,
+                has_end_marker,
+            },
         Err(_) => false,
     }
 }
@@ -166,7 +186,10 @@ fn joins_frames_split_across_refills() {
     for capacity in [0, MAX_FRAME, MAX_FRAME + 1, 64, 101, 4096] {
         for step in [1, 2, 3, 50, 4096] {
             let mut parser = Parser::with_capacity(Recorder::new(), capacity);
-            let mut input = Trickle { bytes: &stream, step };
+            let mut input = Trickle {
+                bytes: &stream,
+                step,
+            };
             assert!(is_ok(parser.parse(&mut input), stream.len(), false));
             let recorder = parser.into_handler();
             assert!(recorder.seen.len() == 15);

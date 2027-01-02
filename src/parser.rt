@@ -6,11 +6,10 @@
 
 use std::fs::File;
 use std::io::{self, ErrorKind, Read};
-
 use crate::endian::be16;
 use crate::itch::{
-    AddOrder, AddOrderMpid, CrossTrade, OrderCancel, OrderDelete, OrderExecuted, OrderExecutedWithPrice,
-    OrderReplace, StockDirectory, SystemEvent, Trade, expected_length,
+    AddOrder, AddOrderMpid, CrossTrade, OrderCancel, OrderDelete, OrderExecuted,
+    OrderExecutedWithPrice, OrderReplace, StockDirectory, SystemEvent, Trade, expected_length,
 };
 
 mod handlers;
@@ -140,8 +139,15 @@ impl<H: Handler> Parser<H> {
 
     /// `capacity` is the buffer's size in bytes. One below `MAX_FRAME` is raised to it, so that each frame fits.
     pub fn with_capacity(handler: H, capacity: usize) -> Parser<H> {
-        let capacity = if capacity < MAX_FRAME { MAX_FRAME } else { capacity };
-        Parser { handler, buffer: vec![0; capacity] }
+        let capacity = if capacity < MAX_FRAME {
+            MAX_FRAME
+        } else {
+            capacity
+        };
+        Parser {
+            handler,
+            buffer: vec![0; capacity],
+        }
     }
 
     pub fn handler(&self) -> &H {
@@ -182,9 +188,15 @@ impl<H: Handler> Parser<H> {
             };
             if count == 0 {
                 if filled > 0 {
-                    return Err(ParseError::Frame(FrameError { offset: start, fault: Fault::Truncated }));
+                    return Err(ParseError::Frame(FrameError {
+                        offset: start,
+                        fault: Fault::Truncated,
+                    }));
                 }
-                return Ok(Summary { bytes: start, has_end_marker: false });
+                return Ok(Summary {
+                    bytes: start,
+                    has_end_marker: false,
+                });
             }
             filled += count;
 
@@ -194,7 +206,10 @@ impl<H: Handler> Parser<H> {
             };
             start = start.wrapping_add(walked.taken as u64);
             if walked.has_ended {
-                return Ok(Summary { bytes: start, has_end_marker: true });
+                return Ok(Summary {
+                    bytes: start,
+                    has_end_marker: true,
+                });
             }
             self.buffer.copy_within(walked.taken..filled, 0);
             filled -= walked.taken;
@@ -215,29 +230,49 @@ fn walk<H: Handler>(bytes: &[u8], start: u64, handler: &mut H) -> Result<Walked,
         let offset = start.wrapping_add(at as u64);
         let length = be16(bytes, at) as usize;
         if length == 0 {
-            return Ok(Walked { taken: at + PREFIX, has_ended: true });
+            return Ok(Walked {
+                taken: at + PREFIX,
+                has_ended: true,
+            });
         }
         let kind = bytes[at + PREFIX];
         match expected_length(kind) {
-            None => return Err(FrameError { offset, fault: Fault::UnknownType(kind) }),
+            None => return Err(FrameError {
+                offset,
+                fault: Fault::UnknownType(kind),
+            }),
             Some(expected) => {
                 if length != expected {
-                    return Err(FrameError { offset, fault: Fault::WrongLength(length) });
+                    return Err(FrameError {
+                        offset,
+                        fault: Fault::WrongLength(length),
+                    });
                 }
             }
         }
         if bytes.len() - at - PREFIX < length {
             break 'frames;
         }
-        dispatch(kind, &bytes[at + PREFIX..at + PREFIX + length], offset, handler);
+        dispatch(
+            kind,
+            &bytes[at + PREFIX..at + PREFIX + length],
+            offset,
+            handler,
+        );
         at += PREFIX + length;
     }
 
     // The session's end is the one frame with no type byte, so the loop misses it where nothing follows.
     if bytes.len() - at == PREFIX && be16(bytes, at) == 0 {
-        return Ok(Walked { taken: at + PREFIX, has_ended: true });
+        return Ok(Walked {
+            taken: at + PREFIX,
+            has_ended: true,
+        });
     }
-    Ok(Walked { taken: at, has_ended: false })
+    Ok(Walked {
+        taken: at,
+        has_ended: false,
+    })
 }
 
 /// Calls a handler's method with a message's view. `walk` has checked its length, so there always is one.
