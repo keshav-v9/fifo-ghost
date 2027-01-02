@@ -3,3 +3,5 @@ pub mod Endian
 pub from Endian use *
 pub mod Itch
 pub from Itch use *
+pub mod Book
+pub from Book use *

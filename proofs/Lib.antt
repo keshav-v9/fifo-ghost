@@ -1,9 +1,16 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Endian
-
+pub mod Queues
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.fifo_ghost.crate.proofs.Endian use join16, join32, join48, join64
+from Rattle.fifo_ghost.crate.proofs.Queues use
+    live_pushed, reduced_length, reduced_live, reduced_total, removed_is_reduced, set_is_reduced,
+    shares_found, shares_within, total_pushed
 
 -- `with_elements` relates an index to the specs' `get_or`, and the others join the halves of a word.
 pub ruleset default_tactic = (with_elements, join16, join32, join48, join64)
+
+-- How a push or a reduce changes a price's queue.
+pub ruleset book_v1-default_tactic = (with_elements, live_pushed, reduced_length, reduced_live,
+    reduced_total, removed_is_reduced, set_is_reduced, shares_found, shares_within, total_pushed)

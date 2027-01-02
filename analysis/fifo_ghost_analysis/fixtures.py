@@ -55,6 +55,10 @@ class ItchWriter:
             "R", "8s2sI9sIc", self._symbol, b"QN", round_lot_size, b"NCZ PNN1N", 0, b"N"
         )
 
+    def trading_action(self, trading_state: str) -> None:
+        """``H``, with no reason."""
+        self._message("H", "8sc5s", self._symbol, trading_state.encode(), b" " * 5)
+
     def add(self, order_ref: int, side: str, shares: int, price: int) -> None:
         """``A``"""
         self._message("A", "QcI8sI", order_ref, side.encode(), shares, self._symbol, price)

@@ -9,7 +9,8 @@ use std::io::{self, ErrorKind, Read};
 use crate::endian::be16;
 use crate::itch::{
     AddOrder, AddOrderMpid, CrossTrade, OrderCancel, OrderDelete, OrderExecuted,
-    OrderExecutedWithPrice, OrderReplace, StockDirectory, SystemEvent, Trade, expected_length,
+    OrderExecutedWithPrice, OrderReplace, StockDirectory, SystemEvent, Trade, TradingAction,
+    expected_length,
 };
 
 mod handlers;
@@ -44,6 +45,10 @@ pub trait Handler {
     #[total]
     #[inline(always)]
     fn on_stock_directory(&mut self, _offset: u64, _message: StockDirectory<'_>) {}
+
+    #[total]
+    #[inline(always)]
+    fn on_trading_action(&mut self, _offset: u64, _message: TradingAction<'_>) {}
 
     #[total]
     #[inline(always)]
@@ -301,6 +306,7 @@ fn dispatch<H: Handler>(kind: u8, message: &[u8], offset: u64, handler: &mut H) 
         b'C' => pass!(OrderExecutedWithPrice, message, offset, handler, on_executed_with_price),
         b'Q' => pass!(CrossTrade, message, offset, handler, on_cross_trade),
         b'R' => pass!(StockDirectory, message, offset, handler, on_stock_directory),
+        b'H' => pass!(TradingAction, message, offset, handler, on_trading_action),
         b'S' => pass!(SystemEvent, message, offset, handler, on_system_event),
         _ => {}
     }

@@ -1,0 +1,68 @@
+-- How a queue's total, and the facts that its level keeps, change with the queue.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.fifo_ghost.specs.Book use AllLive, HasAt, reduced, shares_at, total_shares
+from Rattle.fifo_ghost.types use book_v1-level-Order as Order
+from native.List use drop, length, set, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+pub total_pushed : (queue : List Order) (order : Order)
+    → total_shares (queue ++ [ order ]) ≡ total_shares queue + order.shares
+total_pushed [] _ = grind
+total_pushed (_ ∷ rest) order = grind only (total_pushed rest order)
+
+pub live_pushed : (queue : List Order) (order : Order)
+    → AllLive queue → 0 < order.shares → AllLive (queue ++ [ order ])
+live_pushed [] _ _ is_live = (is_live, tt)
+live_pushed (_ ∷ rest) order (first, others) is_live = (first, live_pushed rest order others is_live)
+
+pub shares_found : (queue : List Order) (position : ℕ) (order : Order)
+    → HasAt queue position order → shares_at queue position ≡ order.shares
+shares_found [] _ _ found = absurd (grind only found)
+shares_found (_ ∷ _) zero _ found = grind only found
+shares_found (_ ∷ rest) (suc position) order found = shares_found rest position order found
+
+pub shares_within : (queue : List Order) (position : ℕ) → shares_at queue position ≤ total_shares queue
+shares_within [] _ = omega
+shares_within (_ ∷ _) zero = omega
+shares_within (_ ∷ rest) (suc position) = omega only (shares_within rest position)
+
+pub reduced_total : (queue : List Order) (position shares : ℕ)
+    → shares ≤ shares_at queue position
+    → total_shares (reduced queue position shares) ≡ total_shares queue - shares
+reduced_total [] _ _ _ = grind
+reduced_total (_ ∷ _) zero _ fits = grind only fits
+reduced_total (_ ∷ rest) (suc position) shares fits =
+    grind only (reduced_total rest position shares fits, shares_within rest position, fits)
+
+pub reduced_live : (queue : List Order) (position shares : ℕ)
+    → AllLive queue → shares ≤ shares_at queue position → AllLive (reduced queue position shares)
+reduced_live [] _ _ _ _ = tt
+reduced_live (_ ∷ _) zero _ live fits = grind only (live, fits)
+reduced_live (_ ∷ rest) (suc position) shares (first, others) fits =
+    (first, reduced_live rest position shares others fits)
+
+pub reduced_length : (queue : List Order) (position shares : ℕ)
+    → length queue ≤ length (reduced queue position shares) + 1
+reduced_length [] _ _ = omega
+reduced_length (_ ∷ _) zero _ = grind
+reduced_length (_ ∷ rest) (suc position) shares = grind only (reduced_length rest position shares)
+
+-- The two ways in which the code does it.
+
+pub removed_is_reduced : (queue : List Order) (position shares : ℕ) (order : Order)
+    → HasAt queue position order → order.shares ≡ shares
+    → take position queue ++ drop (position + 1) queue ≡ reduced queue position shares
+removed_is_reduced [] _ _ _ found _ = absurd (grind only found)
+removed_is_reduced (_ ∷ _) zero _ _ found runs_out = grind only (found, runs_out)
+removed_is_reduced (_ ∷ rest) (suc position) shares order found runs_out =
+    grind only (removed_is_reduced rest position shares order found runs_out)
+
+pub set_is_reduced : (queue : List Order) (position shares : ℕ) (order : Order)
+    → HasAt queue position order → ¬ (order.shares ≡ shares)
+    → set queue position (record order { shares = order.shares - shares }) ≡ reduced queue position shares
+set_is_reduced [] _ _ _ found _ = absurd (grind only found)
+set_is_reduced (_ ∷ _) zero _ _ found is_left = grind only (found, is_left)
+set_is_reduced (_ ∷ rest) (suc position) shares order found is_left =
+    grind only (set_is_reduced rest position shares order found is_left)

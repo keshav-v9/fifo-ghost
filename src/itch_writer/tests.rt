@@ -1,7 +1,8 @@
 use super::*;
 use crate::itch::{
     AddOrder, AddOrderMpid, CrossTrade, OrderCancel, OrderDelete, OrderExecuted,
-    OrderExecutedWithPrice, OrderReplace, StockDirectory, SystemEvent, Trade, expected_length,
+    OrderExecutedWithPrice, OrderReplace, StockDirectory, SystemEvent, Trade, TradingAction,
+    expected_length,
 };
 use crate::parser::{Handler, MAX_FRAME, Parser};
 
@@ -61,6 +62,13 @@ impl Handler for Checker {
         assert!(it.etp_flag() == b'N');
         assert!(it.etp_leverage_factor() == 0);
         assert!(it.inverse_indicator() == b'N');
+    }
+
+    fn on_trading_action(&mut self, _offset: u64, it: TradingAction<'_>) {
+        self.check(it.stock_locate(), it.tracking_number(), it.timestamp());
+        assert!(it.stock() == SYMBOL);
+        assert!(it.trading_state() == b'P');
+        assert!(it.reason() == *b"    ");
     }
 
     fn on_add(&mut self, _offset: u64, it: AddOrder<'_>) {
@@ -145,6 +153,7 @@ fn round_trips_every_type() {
     writer.stock(LOCATE, SYMBOL);
     writer.system_event(b'O');
     writer.stock_directory(SHARES);
+    writer.trading_action(b'P');
     writer.add(REF, b'S', SHARES, PRICE);
     writer.add_mpid(REF, b'B', SHARES, PRICE, *b"GSCO");
     writer.execute(REF, SHARES, MATCH);
@@ -165,7 +174,7 @@ fn round_trips_every_type() {
         }
         Err(_) => assert!(false),
     }
-    assert!(parser.handler().checked == 11);
+    assert!(parser.handler().checked == 12);
 }
 
 /// The bytes of a delete, written out by hand from the specification.

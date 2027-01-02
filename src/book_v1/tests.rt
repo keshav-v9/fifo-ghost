@@ -1,3 +1,5 @@
+#![dialect(Rust)]
+
 use super::*;
 use crate::fixtures;
 use crate::itch_writer::ItchWriter;
@@ -21,8 +23,13 @@ fn ask(price: u32) -> Place {
     }
 }
 
+/// Replays a file with the run-time checks on.
 fn replay(bytes: &[u8]) -> BookBuilder {
-    let mut parser = Parser::with_capacity(BookBuilder::new(), 4096);
+    replay_with(BookBuilder::new(true), bytes)
+}
+
+fn replay_with(builder: BookBuilder, bytes: &[u8]) -> BookBuilder {
+    let mut parser = Parser::with_capacity(builder, 4096);
     let mut input = bytes;
     assert!(parser.parse(&mut input).is_ok());
     parser.into_handler()
@@ -208,19 +215,155 @@ fn applies_each_message() {
     assert!(builder.book.level(ask(60)).is_none());
 }
 
+/// A violation has all that is needed to look into it: where the message is, its bytes, and the level of the
+/// order that it names.
 #[test]
-fn keeps_the_first_refusal() {
+fn reports_a_refusal() {
     let mut writer = ItchWriter::new();
     writer.add(1, b'B', 100, 50);
-    let offset = writer.bytes().len() as u64;
-    writer.add(2, b'X', 100, 50);
+    writer.add(2, b'B', 200, 50);
+    let bad_side = writer.bytes().len() as u64;
+    writer.add(3, b'X', 100, 50);
+    let too_many = writer.bytes().len();
+    writer.execute(1, 101, 1);
+    let end = writer.bytes().len();
     writer.delete(7);
     writer.delete(1);
+
     let builder = replay(writer.bytes());
-    assert!(builder.refusals == 2);
-    assert!(builder.first_refusal == Some(Refusal { offset, error: BookError::BadSide(b'X') }));
+    assert!(builder.refusals == 3);
+    assert!(builder.crossings == 0);
+    assert!(builder.violations.len() == 3);
+    assert!(builder.violations[0].offset == bad_side);
+    assert!(builder.violations[0].cause == Cause::Refused(BookError::BadSide(b'X')));
+    assert!(builder.violations[0].levels.is_empty());
+
+    let violation = &builder.violations[1];
+    let error = BookError::TooManyShares {
+        order_ref: 1,
+        shares: 101,
+        left: 100,
+    };
+    assert!(violation.offset == too_many as u64);
+    // Without the 2-byte prefix.
+    assert!(&violation.message[..] == &writer.bytes()[too_many + 2..end]);
+    assert!(violation.cause == Cause::Refused(error));
+    assert!(violation.levels.len() == 1);
+    assert!(violation.levels[0].place == bid(50));
+    assert!(violation.levels[0].total_shares == 300);
+    assert!(violation.levels[0].orders.len() == 2);
+    assert!(violation.levels[0].orders[1].order_ref == 2);
+
+    assert!(builder.violations[2].cause == Cause::Refused(BookError::UnknownOrder(7)));
     // Later messages still count.
-    assert!(builder.book.len() == 0);
+    assert!(holds(&builder.book, bid(50), &[(2, 200)]));
+}
+
+/// Order 1 bids 50, and then order 2 asks `price`.
+fn two_sides(writer: &mut ItchWriter, price: u32) {
+    writer.add(1, b'B', 100, 50);
+    writer.add(2, b'S', 200, price);
+}
+
+#[test]
+fn reports_a_crossed_book_once() {
+    for price in [49, 50] {
+        let mut writer = ItchWriter::new();
+        writer.system_event(b'Q');
+        two_sides(&mut writer, price);
+        // It is still crossed, which isn't a new violation.
+        writer.add(3, b'B', 100, 40);
+        let builder = replay(writer.bytes());
+        assert!(builder.crossings == 1);
+        assert!(builder.refusals == 0);
+        let violation = &builder.violations[0];
+        assert!(violation.cause == Cause::Crossed);
+        assert!(violation.levels.len() == 2);
+        assert!(violation.levels[0].place == bid(50));
+        assert!(violation.levels[1].place == ask(price));
+
+        // Once it is uncrossed, the next time is a new one.
+        writer.delete(2);
+        writer.add(4, b'S', 200, price);
+        assert!(replay(writer.bytes()).crossings == 2);
+    }
+}
+
+#[test]
+fn accepts_a_book_that_is_not_crossed() {
+    let mut writer = ItchWriter::new();
+    writer.system_event(b'Q');
+    two_sides(&mut writer, 51);
+    // Another stock's prices don't matter.
+    writer.stock(2, *b"OTHER   ");
+    writer.add(3, b'S', 100, 40);
+    let builder = replay(writer.bytes());
+    assert!(builder.crossings == 0);
+    assert!(builder.violations.is_empty());
+}
+
+/// Nothing trades against a crossed book outside market hours, or while the stock is halted.
+#[test]
+fn allows_a_crossed_book_while_nothing_trades() {
+    let mut writer = ItchWriter::new();
+    writer.system_event(b'S');
+    two_sides(&mut writer, 49);
+    assert!(replay(writer.bytes()).crossings == 0);
+
+    for trading_state in [b'H', b'P', b'Q'] {
+        let mut writer = ItchWriter::new();
+        writer.system_event(b'Q');
+        writer.trading_action(trading_state);
+        two_sides(&mut writer, 49);
+        assert!(replay(writer.bytes()).crossings == 0);
+
+        // It trades again, and it is still crossed when the next order comes.
+        writer.trading_action(b'T');
+        writer.add(3, b'B', 100, 40);
+        assert!(replay(writer.bytes()).crossings == 1);
+    }
+}
+
+/// An auction's fills come after the message that ends the halt. This is what happened to SES on 2019-07-30.
+#[test]
+fn allows_an_auctions_fills_to_uncross_a_book() {
+    let mut writer = ItchWriter::new();
+    writer.system_event(b'Q');
+    writer.trading_action(b'P');
+    two_sides(&mut writer, 48);
+    writer.add(3, b'S', 100, 49);
+    writer.add(4, b'B', 100, 50);
+    writer.trading_action(b'T');
+    writer.execute_with_price(2, 200, 1, 49);
+    writer.execute_with_price(1, 100, 2, 49);
+    writer.execute_with_price(4, 100, 3, 49);
+    writer.add(5, b'B', 100, 48);
+    let builder = replay(writer.bytes());
+    assert!(builder.refusals == 0);
+    assert!(builder.crossings == 0);
+}
+
+#[test]
+fn only_counts_refusals_with_the_checks_off() {
+    let mut writer = ItchWriter::new();
+    writer.system_event(b'Q');
+    two_sides(&mut writer, 49);
+    writer.delete(7);
+    let builder = replay_with(BookBuilder::new(false), writer.bytes());
+    assert!(builder.refusals == 1);
+    assert!(builder.crossings == 0);
+    assert!(builder.violations.is_empty());
+}
+
+#[test]
+fn keeps_only_the_first_violations() {
+    let mut writer = ItchWriter::new();
+    for _ in 0..KEPT_VIOLATIONS + 1 {
+        writer.delete(7);
+    }
+    let builder = replay(writer.bytes());
+    assert!(builder.refusals == KEPT_VIOLATIONS as u64 + 1);
+    assert!(builder.violations.len() == KEPT_VIOLATIONS);
 }
 
 // What `tests/fixtures/README.md` says.
