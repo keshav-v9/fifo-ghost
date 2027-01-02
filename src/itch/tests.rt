@@ -201,6 +201,17 @@ fn reads_a_realistic_add_order() {
 }
 
 #[test]
+fn reads_the_header_of_any_type() {
+    let bytes: &[u8] = &[b'H', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    let header = Header::new(bytes).unwrap();
+    assert!(header.kind() == b'H');
+    assert!(header.stock_locate() == 0x0102);
+    assert!(header.timestamp() == 0x0506_0708_090a);
+    assert!(Header::new(&bytes[..11]).is_some());
+    assert!(Header::new(&bytes[..10]).is_none());
+}
+
+#[test]
 fn refuses_a_wrong_length() {
     let bytes: &[u8] = &[
         b'D', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,

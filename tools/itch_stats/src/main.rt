@@ -1,0 +1,190 @@
+#![dialect(Rust)]
+
+//! Counts a decompressed ITCH 5.0 file's messages: `itch_stats FILE [JSON]`.
+//!
+//! It prints a table, and writes the same as JSON if it is given a path for that. It fails on a frame that is
+//! truncated, unknown or of the wrong length.
+
+use std::env;
+use std::fmt::Write;
+use std::fs;
+use std::process::ExitCode;
+use fifo_ghost::itch::Header;
+use fifo_ghost::parser::{Fault, Handler, ParseError, Parser, Summary};
+
+/// A message that is earlier than the one before it.
+#[derive(Clone, Copy)]
+struct Backstep {
+    offset: u64,
+    before: u64,
+    after: u64,
+}
+
+struct Stats {
+    counts: [u64; 256],
+    first_timestamp: Option<u64>,
+    last_timestamp: u64,
+    /// By locate. 0 is for messages about no stock.
+    is_seen: Vec<bool>,
+    backsteps: u64,
+    first_backstep: Option<Backstep>,
+}
+
+impl Stats {
+    fn new() -> Stats {
+        Stats {
+            counts: [0; 256],
+            first_timestamp: None,
+            last_timestamp: 0,
+            is_seen: vec![false; 1 << 16],
+            backsteps: 0,
+            first_backstep: None,
+        }
+    }
+
+    fn total(&self) -> u64 {
+        let mut total = 0;
+        for count in self.counts {
+            total += count;
+        }
+        total
+    }
+
+    fn distinct_locates(&self) -> u64 {
+        let mut distinct = 0;
+        for &is_seen in &self.is_seen[1..] {
+            if is_seen {
+                distinct += 1;
+            }
+        }
+        distinct
+    }
+}
+
+impl Handler for Stats {
+    fn on_message(&mut self, offset: u64, message: &[u8]) {
+        // The parser has checked the length, and every type is longer than a header.
+        let Some(header) = Header::new(message) else {
+            return;
+        };
+        self.counts[header.kind() as usize] += 1;
+        self.is_seen[header.stock_locate() as usize] = true;
+
+        let timestamp = header.timestamp();
+        if self.first_timestamp.is_none() {
+            self.first_timestamp = Some(timestamp);
+        } else if timestamp < self.last_timestamp {
+            self.backsteps += 1;
+            if self.first_backstep.is_none() {
+                self.first_backstep = Some(Backstep {
+                    offset,
+                    before: self.last_timestamp,
+                    after: timestamp,
+                });
+            }
+        }
+        self.last_timestamp = timestamp;
+    }
+}
+
+/// `HH:MM:SS.nnnnnnnnn`
+fn clock(timestamp: u64) -> String {
+    let seconds = timestamp / 1_000_000_000;
+    format!(
+        "{:02}:{:02}:{:02}.{:09}",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60,
+        timestamp % 1_000_000_000
+    )
+}
+
+fn table(stats: &Stats, summary: &Summary) -> String {
+    let mut text = String::from("type         count\n");
+    for kind in 0..=255u8 {
+        let count = stats.counts[kind as usize];
+        if count > 0 {
+            let _ = writeln!(text, "{}     {count:>13}", kind as char);
+        }
+    }
+    let _ = writeln!(text, "total {:>13}", stats.total());
+    let _ = writeln!(text);
+    let _ = writeln!(text, "bytes             {}", summary.bytes);
+    let _ = writeln!(text, "end marker        {}", summary.has_end_marker);
+    let _ = writeln!(text, "first timestamp   {}", clock(stats.first_timestamp.unwrap_or(0)));
+    let _ = writeln!(text, "last timestamp    {}", clock(stats.last_timestamp));
+    let _ = writeln!(text, "distinct locates  {}", stats.distinct_locates());
+    let _ = writeln!(text, "backward steps    {}", stats.backsteps);
+    if let Some(step) = stats.first_backstep {
+        let _ = writeln!(
+            text,
+            "the first is at byte {}, from {} to {}",
+            step.offset,
+            clock(step.before),
+            clock(step.after)
+        );
+    }
+    text
+}
+
+/// A type byte is a letter, so nothing here needs escaping.
+fn json(stats: &Stats, summary: &Summary) -> String {
+    let mut text = String::from("{\n  \"counts\": {\n");
+    let mut separator = "";
+    for kind in 0..=255u8 {
+        let count = stats.counts[kind as usize];
+        if count > 0 {
+            let _ = write!(text, "{separator}    \"{}\": {count}", kind as char);
+            separator = ",\n";
+        }
+    }
+    let _ = write!(text, "\n  }},\n  \"total\": {},\n", stats.total());
+    let _ = writeln!(text, "  \"bytes\": {},", summary.bytes);
+    let _ = writeln!(text, "  \"has_end_marker\": {},", summary.has_end_marker);
+    let _ = writeln!(text, "  \"first_timestamp_ns\": {},", stats.first_timestamp.unwrap_or(0));
+    let _ = writeln!(text, "  \"last_timestamp_ns\": {},", stats.last_timestamp);
+    let _ = writeln!(text, "  \"distinct_locates\": {},", stats.distinct_locates());
+    let _ = writeln!(text, "  \"backward_steps\": {}", stats.backsteps);
+    text.push_str("}\n");
+    text
+}
+
+fn describe(error: ParseError) -> String {
+    match error {
+        ParseError::Io(error) => format!("{error}"),
+        ParseError::Frame(error) => match error.fault {
+            Fault::Truncated => format!("the file ends inside the frame at byte {}", error.offset),
+            Fault::UnknownType(kind) =>
+                format!("unknown type {kind:#04x} at byte {}", error.offset),
+            Fault::WrongLength(length) => format!("wrong length {length} at byte {}", error.offset),
+        },
+    }
+}
+
+fn main() -> ExitCode {
+    let arguments: Vec<String> = env::args().collect();
+    if arguments.len() != 2 && arguments.len() != 3 {
+        eprintln!("usage: itch_stats FILE [JSON]");
+        return ExitCode::from(2);
+    }
+    let path = &arguments[1];
+
+    let mut parser = Parser::new(Stats::new());
+    let summary = match parser.parse_file(path) {
+        Ok(summary) => summary,
+        Err(error) => {
+            eprintln!("error: {path}: {}", describe(error));
+            return ExitCode::FAILURE;
+        }
+    };
+    let stats = parser.handler();
+    print!("{}", table(stats, &summary));
+    if arguments.len() == 3 {
+        let path = &arguments[2];
+        if let Err(error) = fs::write(path, json(stats, &summary)) {
+            eprintln!("error: {path}: {error}");
+            return ExitCode::FAILURE;
+        }
+    }
+    ExitCode::SUCCESS
+}
