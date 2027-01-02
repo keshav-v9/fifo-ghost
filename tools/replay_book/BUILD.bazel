@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# In the Rust dialect, so main may read files and print.
+rattle_binary(
+    name = "replay_book",
+    o3 = True,
+    deps = [
+        "//:fifo_ghost",
+        "@rattle//library/std",
+    ],
+)

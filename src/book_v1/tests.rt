@@ -118,8 +118,10 @@ fn finds_the_best_prices() {
     }
     assert!(best_prices(&book, LOCATE) == (Some(101), Some(102)));
     assert!(book.depth(LOCATE, Side::Bid) == 3);
+    assert!(book.level_count() == 6);
     assert!(book.delete(2).is_ok());
     assert!(book.delete(5).is_ok());
+    assert!(book.level_count() == 4);
     assert!(best_prices(&book, LOCATE) == (Some(100), Some(103)));
 }
 
@@ -174,6 +176,7 @@ fn keeps_stocks_and_sides_apart() {
     assert!(holds(&book, bid(100), &[(1, 10)]));
     assert!(holds(&book, ask(100), &[(2, 20)]));
     assert!(holds(&book, other, &[(3, 30)]));
+    assert!(book.level_count() == 3);
     assert!(best_prices(&book, 2) == (Some(100), None));
 }
 
