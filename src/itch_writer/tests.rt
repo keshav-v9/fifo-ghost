@@ -1,0 +1,181 @@
+use super::*;
+use crate::itch::{
+    AddOrder, AddOrderMpid, CrossTrade, OrderCancel, OrderDelete, OrderExecuted,
+    OrderExecutedWithPrice, OrderReplace, StockDirectory, SystemEvent, Trade, expected_length,
+};
+use crate::parser::{Handler, MAX_FRAME, Parser};
+
+// Each number differs in every byte, so bytes that are lost or swapped show.
+const TIME: u64 = 0x0102_0304_0506;
+const LOCATE: u16 = 0x0708;
+const REF: u64 = 0x1112_1314_1516_1718;
+const NEW_REF: u64 = 0x2122_2324_2526_2728;
+const MATCH: u64 = 0x3132_3334_3536_3738;
+const SHARES: u32 = 0x4142_4344;
+const PRICE: u32 = 0x5152_5354;
+const SYMBOL: [u8; 8] = *b"ABCDEFGH";
+
+/// Checks every field that the writer was given, and counts the messages that it checked.
+#[derive(Drop)]
+struct Checker {
+    checked: u32,
+}
+
+impl Checker {
+    fn check(&mut self, stock_locate: u16, tracking_number: u16, timestamp: u64) {
+        assert!(stock_locate == LOCATE);
+        assert!(tracking_number == 0);
+        assert!(timestamp == TIME);
+        self.checked = self.checked.wrapping_add(1);
+    }
+}
+
+impl Handler for Checker {
+    fn on_message(&mut self, _offset: u64, message: &[u8]) {
+        let Some(&kind) = message.first() else {
+            panic!()
+        };
+        assert!(expected_length(kind) == Some(message.len()));
+    }
+
+    fn on_system_event(&mut self, _offset: u64, it: SystemEvent<'_>) {
+        // It is about no stock.
+        assert!(it.stock_locate() == 0);
+        self.check(LOCATE, it.tracking_number(), it.timestamp());
+        assert!(it.event_code() == b'O');
+    }
+
+    fn on_stock_directory(&mut self, _offset: u64, it: StockDirectory<'_>) {
+        self.check(it.stock_locate(), it.tracking_number(), it.timestamp());
+        assert!(it.stock() == SYMBOL);
+        assert!(it.market_category() == b'Q');
+        assert!(it.financial_status() == b'N');
+        assert!(it.round_lot_size() == SHARES);
+        assert!(it.round_lots_only() == b'N');
+        assert!(it.issue_classification() == b'C');
+        assert!(it.issue_sub_type() == *b"Z ");
+        assert!(it.authenticity() == b'P');
+        assert!(it.short_sale_threshold() == b'N');
+        assert!(it.ipo_flag() == b'N');
+        assert!(it.luld_price_tier() == b'1');
+        assert!(it.etp_flag() == b'N');
+        assert!(it.etp_leverage_factor() == 0);
+        assert!(it.inverse_indicator() == b'N');
+    }
+
+    fn on_add(&mut self, _offset: u64, it: AddOrder<'_>) {
+        self.check(it.stock_locate(), it.tracking_number(), it.timestamp());
+        assert!(it.order_ref() == REF);
+        assert!(it.side() == b'S');
+        assert!(it.shares() == SHARES);
+        assert!(it.stock() == SYMBOL);
+        assert!(it.price() == PRICE);
+    }
+
+    fn on_add_mpid(&mut self, _offset: u64, it: AddOrderMpid<'_>) {
+        self.check(it.stock_locate(), it.tracking_number(), it.timestamp());
+        assert!(it.order_ref() == REF);
+        assert!(it.side() == b'B');
+        assert!(it.shares() == SHARES);
+        assert!(it.stock() == SYMBOL);
+        assert!(it.price() == PRICE);
+        assert!(it.attribution() == *b"GSCO");
+    }
+
+    fn on_executed(&mut self, _offset: u64, it: OrderExecuted<'_>) {
+        self.check(it.stock_locate(), it.tracking_number(), it.timestamp());
+        assert!(it.order_ref() == REF);
+        assert!(it.executed_shares() == SHARES);
+        assert!(it.match_number() == MATCH);
+    }
+
+    fn on_executed_with_price(&mut self, _offset: u64, it: OrderExecutedWithPrice<'_>) {
+        self.check(it.stock_locate(), it.tracking_number(), it.timestamp());
+        assert!(it.order_ref() == REF);
+        assert!(it.executed_shares() == SHARES);
+        assert!(it.match_number() == MATCH);
+        assert!(it.printable() == b'Y');
+        assert!(it.price() == PRICE);
+    }
+
+    fn on_cancel(&mut self, _offset: u64, it: OrderCancel<'_>) {
+        self.check(it.stock_locate(), it.tracking_number(), it.timestamp());
+        assert!(it.order_ref() == REF);
+        assert!(it.cancelled_shares() == SHARES);
+    }
+
+    fn on_delete(&mut self, _offset: u64, it: OrderDelete<'_>) {
+        self.check(it.stock_locate(), it.tracking_number(), it.timestamp());
+        assert!(it.order_ref() == REF);
+    }
+
+    fn on_replace(&mut self, _offset: u64, it: OrderReplace<'_>) {
+        self.check(it.stock_locate(), it.tracking_number(), it.timestamp());
+        assert!(it.original_order_ref() == REF);
+        assert!(it.new_order_ref() == NEW_REF);
+        assert!(it.shares() == SHARES);
+        assert!(it.price() == PRICE);
+    }
+
+    fn on_trade(&mut self, _offset: u64, it: Trade<'_>) {
+        self.check(it.stock_locate(), it.tracking_number(), it.timestamp());
+        assert!(it.order_ref() == 0);
+        assert!(it.side() == b'B');
+        assert!(it.shares() == SHARES);
+        assert!(it.stock() == SYMBOL);
+        assert!(it.price() == PRICE);
+        assert!(it.match_number() == MATCH);
+    }
+
+    fn on_cross_trade(&mut self, _offset: u64, it: CrossTrade<'_>) {
+        self.check(it.stock_locate(), it.tracking_number(), it.timestamp());
+        assert!(it.shares() == NEW_REF);
+        assert!(it.stock() == SYMBOL);
+        assert!(it.price() == PRICE);
+        assert!(it.match_number() == MATCH);
+        assert!(it.cross_type() == b'O');
+    }
+}
+
+/// What the parser reads is what the writer was given, for every type it writes.
+#[test]
+fn round_trips_every_type() {
+    let mut writer = ItchWriter::new();
+    writer.at(TIME);
+    writer.stock(LOCATE, SYMBOL);
+    writer.system_event(b'O');
+    writer.stock_directory(SHARES);
+    writer.add(REF, b'S', SHARES, PRICE);
+    writer.add_mpid(REF, b'B', SHARES, PRICE, *b"GSCO");
+    writer.execute(REF, SHARES, MATCH);
+    writer.execute_with_price(REF, SHARES, MATCH, PRICE);
+    writer.cancel(REF, SHARES);
+    writer.delete(REF);
+    writer.replace(REF, NEW_REF, SHARES, PRICE);
+    writer.trade(SHARES, PRICE, MATCH);
+    writer.cross_trade(NEW_REF, PRICE, MATCH, b'O');
+    writer.end_session();
+
+    let mut parser = Parser::with_capacity(Checker { checked: 0 }, MAX_FRAME);
+    let mut input: &[u8] = writer.bytes();
+    match parser.parse(&mut input) {
+        Ok(summary) => {
+            assert!(summary.has_end_marker);
+            assert!(summary.bytes == writer.bytes().len() as u64);
+        }
+        Err(_) => assert!(false),
+    }
+    assert!(parser.handler().checked == 11);
+}
+
+/// The bytes of a delete, written out by hand from the specification.
+#[test]
+fn writes_these_bytes() {
+    let mut writer = ItchWriter::new();
+    writer.at(34_200_000_000_001);
+    writer.delete(258);
+    let expected: &[u8] = &[
+        0, 19, b'D', 0, 1, 0, 0, 0x1f, 0x1a, 0xce, 0xd9, 0xf0, 0x01, 0, 0, 0, 0, 0, 0, 1, 2,
+    ];
+    assert!(writer.bytes() == expected);
+}

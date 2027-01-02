@@ -15,6 +15,7 @@ __pycache__/
 /data/*
 !/data/manifest.yaml
 *.itch
+!/tests/fixtures/*.itch
 *.itch.gz
 *.NASDAQ_ITCH50*
 
