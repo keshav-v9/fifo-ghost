@@ -11,7 +11,6 @@ pub mod itch_writer;
 pub mod parser;
 pub mod session;
 pub mod symbols;
-
 #[cfg(test)]
 mod tests;
 

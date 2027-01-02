@@ -6,11 +6,19 @@ use crate::parser::Parser;
 const LOCATE: u16 = 1;
 
 fn bid(price: u32) -> Place {
-    Place { stock_locate: LOCATE, side: Side::Bid, price }
+    Place {
+        stock_locate: LOCATE,
+        side: Side::Bid,
+        price,
+    }
 }
 
 fn ask(price: u32) -> Place {
-    Place { stock_locate: LOCATE, side: Side::Ask, price }
+    Place {
+        stock_locate: LOCATE,
+        side: Side::Ask,
+        price,
+    }
 }
 
 fn replay(bytes: &[u8]) -> BookBuilder {
@@ -90,7 +98,14 @@ fn adds_at_the_back() {
 #[test]
 fn finds_the_best_prices() {
     let mut book = BookV1::new();
-    let places = [(1, bid(99)), (2, bid(101)), (3, bid(100)), (4, ask(104)), (5, ask(102)), (6, ask(103))];
+    let places = [
+        (1, bid(99)),
+        (2, bid(101)),
+        (3, bid(100)),
+        (4, ask(104)),
+        (5, ask(102)),
+        (6, ask(103)),
+    ];
     for (order_ref, place) in places {
         assert!(book.add(order_ref, place, 5).is_ok());
     }
@@ -141,7 +156,11 @@ fn replaces_at_the_back() {
 #[test]
 fn keeps_stocks_and_sides_apart() {
     let mut book = BookV1::new();
-    let other = Place { stock_locate: 2, side: Side::Bid, price: 100 };
+    let other = Place {
+        stock_locate: 2,
+        side: Side::Bid,
+        price: 100,
+    };
     assert!(book.add(1, bid(100), 10).is_ok());
     assert!(book.add(2, ask(100), 20).is_ok());
     assert!(book.add(3, other, 30).is_ok());

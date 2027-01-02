@@ -1,7 +1,6 @@
 //! Which stock each `stock_locate` is, from the day's stock directory (`R`) messages.
 
 use std::collections::HashMap;
-
 use crate::itch::StockDirectory;
 
 #[cfg(test)]
@@ -31,7 +30,10 @@ pub struct SymbolTable {
 
 impl SymbolTable {
     pub fn new() -> SymbolTable {
-        SymbolTable { stocks: Vec::new(), locates: HashMap::new() }
+        SymbolTable {
+            stocks: Vec::new(),
+            locates: HashMap::new(),
+        }
     }
 
     /// Adds a stock. Nasdaq may send one again with new details, which then replace the old.
@@ -60,7 +62,11 @@ impl SymbolTable {
 
     pub fn stock(&self, stock_locate: u16) -> Option<Stock> {
         let index = stock_locate as usize;
-        if index < self.stocks.len() { self.stocks[index] } else { None }
+        if index < self.stocks.len() {
+            self.stocks[index]
+        } else {
+            None
+        }
     }
 
     /// The locate of a ticker as a user types it, such as `AAPL`, with no padding.

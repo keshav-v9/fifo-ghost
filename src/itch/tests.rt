@@ -15,8 +15,8 @@ fn reads_system_event() {
 #[test]
 fn reads_stock_directory() {
     let bytes: &[u8] = &[
-        b'R', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-        25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
+        b'R', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+        24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
     ];
     let message = StockDirectory::new(bytes).unwrap();
     assert!(message.stock_locate() == 0x0102);
@@ -41,8 +41,8 @@ fn reads_stock_directory() {
 #[test]
 fn reads_add_order() {
     let bytes: &[u8] = &[
-        b'A', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-        25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
+        b'A', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+        24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
     ];
     let message = AddOrder::new(bytes).unwrap();
     assert!(message.stock_locate() == 0x0102);
@@ -58,8 +58,8 @@ fn reads_add_order() {
 #[test]
 fn reads_add_order_mpid() {
     let bytes: &[u8] = &[
-        b'F', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-        25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
+        b'F', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+        24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
     ];
     let message = AddOrderMpid::new(bytes).unwrap();
     assert!(message.stock_locate() == 0x0102);
@@ -76,8 +76,8 @@ fn reads_add_order_mpid() {
 #[test]
 fn reads_order_executed() {
     let bytes: &[u8] = &[
-        b'E', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-        25, 26, 27, 28, 29, 30,
+        b'E', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+        24, 25, 26, 27, 28, 29, 30,
     ];
     let message = OrderExecuted::new(bytes).unwrap();
     assert!(message.stock_locate() == 0x0102);
@@ -91,8 +91,8 @@ fn reads_order_executed() {
 #[test]
 fn reads_order_executed_with_price() {
     let bytes: &[u8] = &[
-        b'C', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-        25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
+        b'C', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+        24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
     ];
     let message = OrderExecutedWithPrice::new(bytes).unwrap();
     assert!(message.stock_locate() == 0x0102);
@@ -120,7 +120,9 @@ fn reads_order_cancel() {
 
 #[test]
 fn reads_order_delete() {
-    let bytes: &[u8] = &[b'D', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
+    let bytes: &[u8] = &[
+        b'D', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+    ];
     let message = OrderDelete::new(bytes).unwrap();
     assert!(message.stock_locate() == 0x0102);
     assert!(message.tracking_number() == 0x0304);
@@ -131,8 +133,8 @@ fn reads_order_delete() {
 #[test]
 fn reads_order_replace() {
     let bytes: &[u8] = &[
-        b'U', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-        25, 26, 27, 28, 29, 30, 31, 32, 33, 34,
+        b'U', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+        24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34,
     ];
     let message = OrderReplace::new(bytes).unwrap();
     assert!(message.stock_locate() == 0x0102);
@@ -147,8 +149,8 @@ fn reads_order_replace() {
 #[test]
 fn reads_trade() {
     let bytes: &[u8] = &[
-        b'P', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-        25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43,
+        b'P', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+        24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43,
     ];
     let message = Trade::new(bytes).unwrap();
     assert!(message.stock_locate() == 0x0102);
@@ -165,8 +167,8 @@ fn reads_trade() {
 #[test]
 fn reads_cross_trade() {
     let bytes: &[u8] = &[
-        b'Q', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-        25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
+        b'Q', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+        24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
     ];
     let message = CrossTrade::new(bytes).unwrap();
     assert!(message.stock_locate() == 0x0102);
@@ -211,7 +213,9 @@ fn reads_the_header_of_any_type() {
 
 #[test]
 fn refuses_a_wrong_length() {
-    let bytes: &[u8] = &[b'D', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+    let bytes: &[u8] = &[
+        b'D', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+    ];
     assert!(OrderDelete::new(&bytes[..0]).is_none());
     assert!(OrderDelete::new(&bytes[..18]).is_none());
     assert!(OrderDelete::new(&bytes[..19]).is_some());

@@ -14,7 +14,12 @@ impl Handler for Collector {
 }
 
 fn table_of(writer: &ItchWriter) -> SymbolTable {
-    let mut parser = Parser::with_capacity(Collector { table: SymbolTable::new() }, 4096);
+    let mut parser = Parser::with_capacity(
+        Collector {
+            table: SymbolTable::new(),
+        },
+        4096,
+    );
     let mut input: &[u8] = writer.bytes();
     assert!(parser.parse(&mut input).is_ok());
     let Collector { table } = parser.into_handler();

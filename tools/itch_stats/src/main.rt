@@ -9,7 +9,6 @@ use std::env;
 use std::fmt::Write;
 use std::fs;
 use std::process::ExitCode;
-
 use fifo_ghost::itch::Header;
 use fifo_ghost::parser::{Fault, Handler, ParseError, Parser, Summary};
 
@@ -77,7 +76,11 @@ impl Handler for Stats {
         } else if timestamp < self.last_timestamp {
             self.backsteps += 1;
             if self.first_backstep.is_none() {
-                self.first_backstep = Some(Backstep { offset, before: self.last_timestamp, after: timestamp });
+                self.first_backstep = Some(Backstep {
+                    offset,
+                    before: self.last_timestamp,
+                    after: timestamp,
+                });
             }
         }
         self.last_timestamp = timestamp;
@@ -151,7 +154,8 @@ fn describe(error: ParseError) -> String {
         ParseError::Io(error) => format!("{error}"),
         ParseError::Frame(error) => match error.fault {
             Fault::Truncated => format!("the file ends inside the frame at byte {}", error.offset),
-            Fault::UnknownType(kind) => format!("unknown type {kind:#04x} at byte {}", error.offset),
+            Fault::UnknownType(kind) =>
+                format!("unknown type {kind:#04x} at byte {}", error.offset),
             Fault::WrongLength(length) => format!("wrong length {length} at byte {}", error.offset),
         },
     }
