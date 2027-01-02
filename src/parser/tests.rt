@@ -1,8 +1,9 @@
+#![dialect(Rust)]
+
 use super::*;
 use crate::itch::LENGTHS;
 
 /// Keeps each frame's offset and type, and a few fields that show each view got its own message.
-#[derive(Drop)]
 struct Recorder {
     seen: Vec<(u64, u8)>,
     /// The offsets that the methods for a type got, with a byte for the method.
